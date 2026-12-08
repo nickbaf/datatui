@@ -37,6 +37,7 @@ type Miner struct {
 	all    []*Cluster
 	sim    float64
 	maxPer int
+	ver    uint64 // bumped whenever a cluster is added or a template changes
 }
 
 type groupKey struct {
@@ -126,11 +127,13 @@ func (m *Miner) Add(msg string, at time.Time, level uint8) int {
 			best = &Cluster{ID: len(m.all), Tokens: append([]string(nil), toks...), First: at}
 			m.groups[key] = append(m.groups[key], best)
 			m.all = append(m.all, best)
+			m.ver++
 		}
 	}
 	for i := range best.Tokens {
-		if i < len(toks) && best.Tokens[i] != toks[i] {
+		if i < len(toks) && best.Tokens[i] != toks[i] && best.Tokens[i] != wildcard {
 			best.Tokens[i] = wildcard
+			m.ver++
 		}
 	}
 	best.Count++
@@ -200,6 +203,14 @@ func (m *Miner) Len() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return len(m.all)
+}
+
+// Version changes whenever a cluster is added or an existing template is
+// generalised, so callers can tell when a copy of Templates is stale.
+func (m *Miner) Version() uint64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.ver
 }
 
 // Templates returns the template of every cluster, indexed by id.

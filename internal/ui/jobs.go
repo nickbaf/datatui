@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"math"
 	"runtime"
 	"sort"
 	"strings"
@@ -135,27 +136,42 @@ func runStats(gen int, v store.View, seqs []int, width int, from, to time.Time) 
 		if n > 1_000_000 {
 			stride = n / 1_000_000
 		}
-		// Time range.
+		// Time range. Go's zero time ("0001-01-01T00:00:00Z", written by many
+		// Go services for "unset") is not a real timestamp: it would stretch
+		// the axis over two thousand years, so it is left out of the strip.
 		if from.IsZero() || to.IsZero() {
+			from, to = time.Time{}, time.Time{}
+			found := false
 			for i := 0; i < n; i += stride {
 				e := v.At(seqs[i])
-				if e == nil {
+				if e == nil || e.Time.IsZero() {
 					continue
 				}
-				if from.IsZero() || e.Time.Before(from) {
+				if !found || e.Time.Before(from) {
 					from = e.Time
 				}
-				if e.Time.After(to) {
+				if !found || e.Time.After(to) {
 					to = e.Time
 				}
+				found = true
 			}
 		}
 		h := histogram{from: from, to: to, total: make([]int, width), warn: make([]int, width), err: make([]int, width)}
+		// Keep width*step (and every bar's start) inside time.Duration: past
+		// about 292 years to.Sub(from) saturates. A far-off placeholder time
+		// then ends the axis early; its lines land in the last bar.
+		maxSpan := time.Duration(math.MaxInt64/int64(width+1)) * time.Duration(width)
 		span := to.Sub(from)
+		if span >= maxSpan || to.After(from.Add(span)) {
+			span = maxSpan
+			h.to = from.Add(span)
+		}
 		if span <= 0 {
 			span = time.Second
 		}
-		h.step = span / time.Duration(width)
+		// Round the step up so the last line (at "to") falls inside the
+		// last bar even when the span is only a few nanoseconds per bar.
+		h.step = (span + time.Duration(width) - 1) / time.Duration(width)
 		if h.step <= 0 {
 			h.step = 1
 		}
@@ -167,11 +183,16 @@ func runStats(gen int, v store.View, seqs []int, width int, from, to time.Time) 
 			res.patterns[e.Pattern] += stride
 			res.levels[e.Level] += stride
 			res.sources[e.Source] += stride
-			b := int(e.Time.Sub(from) / h.step)
-			if b < 0 || b > width {
+			if e.Time.IsZero() {
 				continue
 			}
-			if b == width {
+			// Lines outside the range (it can be estimated from a sample, or
+			// cut short above) are counted in the nearest bar, not dropped.
+			b := int(e.Time.Sub(from) / h.step)
+			if b < 0 {
+				b = 0
+			}
+			if b >= width {
 				b = width - 1
 			}
 			h.total[b] += stride
