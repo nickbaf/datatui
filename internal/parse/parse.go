@@ -265,9 +265,9 @@ func (l Level) Name() string {
 }
 
 var (
-	timeKeys  = []string{"time", "ts", "timestamp", "@timestamp", "t", "datetime", "date", "eventTime", "logtime", "timeMillis", "asctime", "time_local"}
-	levelKeys = []string{"level", "lvl", "severity", "loglevel", "log.level", "levelname", "@level", "status_level", "level_name", "severity_text", "severityText"}
-	msgKeys   = []string{"msg", "message", "@message", "event", "text", "log", "body"}
+	timeKeys  = []string{"time", "ts", "timestamp", "@timestamp", "t", "datetime", "date", "eventTime", "logtime", "timeMillis", "asctime", "time_local", "@t"}
+	levelKeys = []string{"level", "lvl", "severity", "loglevel", "log.level", "levelname", "@level", "status_level", "level_name", "severity_text", "severityText", "@l"}
+	msgKeys   = []string{"msg", "message", "@message", "event", "text", "log", "body", "@m", "@mt"}
 )
 
 const (

@@ -6,8 +6,10 @@ import (
 	"context"
 	"runtime"
 	"sort"
+	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/nickbaf/datatui/internal/parse"
 	"github.com/nickbaf/datatui/internal/patterns"
@@ -220,7 +222,7 @@ func (p *Pipeline) loop() {
 		}
 		if p.Miner != nil {
 			for _, e := range out {
-				e.Pattern = int32(p.Miner.Add(e.Msg, e.Time, uint8(e.Level)))
+				e.Pattern = int32(p.Miner.Add(patternText(e), e.Time, uint8(e.Level)))
 			}
 		}
 		p.Store.Append(out)
@@ -260,4 +262,42 @@ func (p *Pipeline) loop() {
 type held struct {
 	e  *parse.Entry
 	at time.Time
+}
+
+// patternText is the text the pattern miner groups an entry by: its message,
+// or, for a structured line without a message key, its fields as "k=v"
+// words, so such lines are grouped by content instead of all landing in one
+// empty pattern.
+func patternText(e *parse.Entry) string {
+	if e.Msg != "" || e.Format == parse.FormatPlain {
+		return e.Msg
+	}
+	var b strings.Builder
+	n := 0
+	e.EachField(func(k, v string) bool {
+		if n > 0 {
+			b.WriteByte(' ')
+		}
+		b.WriteString(k)
+		b.WriteByte('=')
+		if len(v) > 256 {
+			cut := 256
+			for cut > 0 && !utf8.RuneStart(v[cut]) {
+				cut--
+			}
+			v = v[:cut]
+		}
+		// One word per field, so a value with spaces does not shift the
+		// positions of the fields after it.
+		for i := 0; i < len(v); i++ {
+			if c := v[i]; c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+				b.WriteByte('_')
+			} else {
+				b.WriteByte(c)
+			}
+		}
+		n++
+		return n < 40 && b.Len() < 4096
+	})
+	return b.String()
 }
