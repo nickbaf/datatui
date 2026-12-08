@@ -22,26 +22,64 @@ type Pipeline struct {
 	lines  chan source.Line
 	mu     sync.Mutex
 	events []source.Event
-	done   chan struct{}
+	quit   chan struct{} // closed by Close
+	done   chan struct{} // closed when the loop has exited
+	once   sync.Once
 	active sync.WaitGroup
+	cfg    config
 }
 
+// config holds tunables; tests shrink them to stay fast.
+type config struct {
+	window   time.Duration // multi-source reorder window
+	tick     time.Duration // flush interval
+	batchCap int           // flush as soon as this many lines are queued
+	queue    int           // capacity of the line channel
+}
+
+var defaultConfig = config{window: 400 * time.Millisecond, tick: 25 * time.Millisecond, batchCap: 8192, queue: 65536}
+
+// maxEvents is how many undelivered events are kept; older ones are dropped.
+const maxEvents = 200
+
 // New creates a pipeline and starts its workers.
-func New(st *store.Store, m *patterns.Miner) *Pipeline {
-	p := &Pipeline{Store: st, Miner: m, lines: make(chan source.Line, 65536), done: make(chan struct{})}
+func New(st *store.Store, m *patterns.Miner) *Pipeline { return newPipeline(st, m, defaultConfig) }
+
+func newPipeline(st *store.Store, m *patterns.Miner, cfg config) *Pipeline {
+	p := &Pipeline{
+		Store: st, Miner: m, cfg: cfg,
+		lines: make(chan source.Line, cfg.queue),
+		quit:  make(chan struct{}),
+		done:  make(chan struct{}),
+	}
 	go p.loop()
 	return p
 }
 
-// Line implements source.Sink.
-func (p *Pipeline) Line(l source.Line) { p.lines <- l }
+// Line implements source.Sink. It blocks while the queue is full. After
+// Close it drops the line instead of blocking forever.
+func (p *Pipeline) Line(l source.Line) {
+	select {
+	case p.lines <- l:
+	case <-p.quit:
+	}
+}
+
+// Close stops the pipeline: queued lines, including any held back for
+// reordering, are flushed to the store before it returns. Lines sent after
+// (or concurrently with) Close may be dropped, so stop the sources first.
+// Close is safe to call more than once.
+func (p *Pipeline) Close() {
+	p.once.Do(func() { close(p.quit) })
+	<-p.done
+}
 
 // Event implements source.Sink.
 func (p *Pipeline) Event(e source.Event) {
 	p.mu.Lock()
 	p.events = append(p.events, e)
-	if len(p.events) > 200 {
-		p.events = p.events[len(p.events)-200:]
+	if len(p.events) > maxEvents {
+		p.events = append([]source.Event(nil), p.events[len(p.events)-maxEvents:]...)
 	}
 	p.mu.Unlock()
 }
@@ -73,19 +111,31 @@ func (p *Pipeline) Start(ctx context.Context, srcs ...source.Source) <-chan stru
 }
 
 func (p *Pipeline) loop() {
+	defer close(p.done)
 	workers := runtime.NumCPU()
 	if workers > 8 {
 		workers = 8
 	}
-	batch := make([]source.Line, 0, 8192)
+	batch := make([]source.Line, 0, p.cfg.batchCap)
 	// Lines from several pods arrive interleaved (and each pod first sends
 	// its recent history). Hold them briefly and release in time order.
+	// A single source is passed through untouched, in arrival order.
 	var pending []held
 	multi := false
-	const window = 400 * time.Millisecond
-	reorder := func(in []*parse.Entry) []*parse.Entry {
-		if !multi && len(in) > 0 && mixed(in) {
-			multi = true
+	firstSrc, haveSrc := "", false
+	window := p.cfg.window
+	reorder := func(in []*parse.Entry, final bool) []*parse.Entry {
+		// Detect a second source across batches, not only within one: slow
+		// sources rarely land in the same batch.
+		for _, e := range in {
+			if multi {
+				break
+			}
+			if !haveSrc {
+				firstSrc, haveSrc = e.Source, true
+			} else if e.Source != firstSrc {
+				multi = true
+			}
 		}
 		if !multi && len(pending) == 0 {
 			return in
@@ -97,11 +147,32 @@ func (p *Pipeline) loop() {
 		cut := now.Add(-window)
 		var ready, keep []held
 		for _, h := range pending {
-			if h.at.Before(cut) {
+			if final || h.at.Before(cut) {
 				ready = append(ready, h)
 			} else {
 				keep = append(keep, h)
 			}
+		}
+		// Release held lines that are not newer than the newest ready line
+		// too: emitting them later would put them out of order. With this,
+		// a line only lands out of order if it arrives more than window
+		// after a newer line.
+		if len(ready) > 0 && len(keep) > 0 {
+			newest := ready[0].e.Time
+			for _, h := range ready[1:] {
+				if h.e.Time.After(newest) {
+					newest = h.e.Time
+				}
+			}
+			kept := keep[:0]
+			for _, h := range keep {
+				if h.e.Time.After(newest) {
+					kept = append(kept, h)
+				} else {
+					ready = append(ready, h)
+				}
+			}
+			keep = kept
 		}
 		pending = keep
 		sort.SliceStable(ready, func(i, j int) bool { return ready[i].e.Time.Before(ready[j].e.Time) })
@@ -111,7 +182,7 @@ func (p *Pipeline) loop() {
 		}
 		return out
 	}
-	flush := func() {
+	flush := func(final bool) {
 		if len(batch) == 0 && len(pending) == 0 {
 			return
 		}
@@ -142,7 +213,7 @@ func (p *Pipeline) loop() {
 			}
 			wg.Wait()
 		}
-		out = reorder(out)
+		out = reorder(out, final)
 		if len(out) == 0 {
 			batch = batch[:0]
 			return
@@ -155,31 +226,35 @@ func (p *Pipeline) loop() {
 		p.Store.Append(out)
 		batch = batch[:0]
 	}
-	tick := time.NewTicker(25 * time.Millisecond)
+	tick := time.NewTicker(p.cfg.tick)
 	defer tick.Stop()
 	for {
 		select {
 		case l := <-p.lines:
 			batch = append(batch, l)
 			if len(batch) == cap(batch) {
-				flush()
+				flush(false)
 			}
 		case <-tick.C:
-			flush()
+			flush(false)
+		case <-p.quit:
+			// Drain whatever is already queued, then release everything.
+			for {
+				select {
+				case l := <-p.lines:
+					batch = append(batch, l)
+					if len(batch) == cap(batch) {
+						flush(false)
+					}
+					continue
+				default:
+				}
+				break
+			}
+			flush(true)
+			return
 		}
 	}
-}
-
-func mixed(es []*parse.Entry) bool {
-	if len(es) == 0 {
-		return false
-	}
-	for _, e := range es[1:] {
-		if e.Source != es[0].Source {
-			return true
-		}
-	}
-	return false
 }
 
 type held struct {

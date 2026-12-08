@@ -6,11 +6,13 @@
 package patterns
 
 import (
+	"math"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 const wildcard = "<*>"
@@ -42,8 +44,18 @@ type groupKey struct {
 	first string
 }
 
-// NewMiner creates a miner. sim is the similarity threshold (0.4–0.7 works well).
+// NewMiner creates a miner. sim is the similarity threshold (0.4–0.7 works
+// well); it is clamped to [0, 1], and NaN means 0.5. Above 1 even identical
+// messages would never merge.
 func NewMiner(sim float64) *Miner {
+	switch {
+	case math.IsNaN(sim):
+		sim = 0.5
+	case sim < 0:
+		sim = 0
+	case sim > 1:
+		sim = 1
+	}
 	return &Miner{
 		groups: map[groupKey][]*Cluster{},
 		sim:    sim,
@@ -76,7 +88,8 @@ func tokenize(msg string) []string {
 
 // isWordWithTrailingDigit keeps tokens like "http2" or "v1" intact.
 func isWordWithTrailingDigit(t string) bool {
-	if len(t) > 6 {
+	n := utf8.RuneCountInString(t)
+	if n > 6 {
 		return false
 	}
 	letters := 0
@@ -85,7 +98,8 @@ func isWordWithTrailingDigit(t string) bool {
 			letters++
 		}
 	}
-	return letters >= len(t)-1 && unicode.IsLetter(rune(t[0]))
+	first, _ := utf8.DecodeRuneInString(t)
+	return letters >= n-1 && unicode.IsLetter(first)
 }
 
 // Add assigns a message to a cluster and returns the cluster id.
@@ -172,7 +186,12 @@ func (m *Miner) Top() []Snapshot {
 		}
 		out = append(out, Snapshot{c.ID, c.Template(), c.Count, c.First, c.Last, c.MaxLevel})
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Count > out[j].Count })
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Count != out[j].Count {
+			return out[i].Count > out[j].Count
+		}
+		return out[i].ID < out[j].ID
+	})
 	return out
 }
 

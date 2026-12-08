@@ -11,8 +11,9 @@ import (
 	"github.com/nickbaf/datatui/internal/parse"
 )
 
+// chunkBits is the default log2 of the chunk size. Tests use smaller chunks
+// through newStore so eviction can be exercised with few entries.
 const chunkBits = 16
-const chunkSize = 1 << chunkBits
 
 // Store is an append-only log store.
 type Store struct {
@@ -20,7 +21,8 @@ type Store struct {
 	chunks  [][]*parse.Entry
 	n       int
 	maxRows int
-	dropped int // entries evicted from the front
+	dropped int  // entries evicted from the front
+	bits    uint // log2 of the chunk size
 
 	fields  map[string]*FieldStat
 	order   []string // field keys in first-seen order
@@ -48,11 +50,18 @@ type FieldStat struct {
 const maxTrackedValues = 500
 
 // New creates a store that keeps at most maxRows entries (0 = unlimited).
-func New(maxRows int) *Store {
+func New(maxRows int) *Store { return newStore(maxRows, chunkBits) }
+
+// newStore creates a store with chunks of 1<<bits entries.
+func newStore(maxRows int, bits uint) *Store {
+	if maxRows < 0 {
+		maxRows = 0
+	}
 	return &Store{
 		fields:   map[string]*FieldStat{},
 		sources:  map[string]int{},
 		maxRows:  maxRows,
+		bits:     bits,
 		rateTick: time.Now(),
 	}
 }
@@ -61,15 +70,21 @@ func New(maxRows int) *Store {
 func (s *Store) Append(es []*parse.Entry) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	size := 1 << s.bits
 	for _, e := range es {
+		if e == nil {
+			continue
+		}
 		e.Seq = s.dropped + s.n
-		ci := s.n >> chunkBits
+		ci := s.n >> s.bits
 		if ci == len(s.chunks) {
-			s.chunks = append(s.chunks, make([]*parse.Entry, 0, chunkSize))
+			s.chunks = append(s.chunks, make([]*parse.Entry, 0, size))
 		}
 		s.chunks[ci] = append(s.chunks[ci], e)
 		s.n++
-		s.levels[e.Level]++
+		if int(e.Level) < len(s.levels) {
+			s.levels[e.Level]++
+		}
 		if e.Source != "" {
 			if _, ok := s.sources[e.Source]; !ok {
 				s.srcOrd = append(s.srcOrd, e.Source)
@@ -90,12 +105,15 @@ func (s *Store) Append(es []*parse.Entry) {
 		s.rateN = 0
 		s.rateTick = time.Now()
 	}
-	if s.maxRows > 0 && s.n > s.maxRows+chunkSize {
-		// Drop whole chunks from the front.
-		drop := (s.n - s.maxRows) >> chunkBits
+	if s.maxRows > 0 && s.n > s.maxRows+size {
+		// Drop whole chunks from the front, keeping at least maxRows.
+		drop := (s.n - s.maxRows) >> s.bits
+		// Clear the dropped slots so the evicted entries can be collected
+		// once no View refers to them any more.
+		clear(s.chunks[:drop])
 		s.chunks = s.chunks[drop:]
-		s.n -= drop * chunkSize
-		s.dropped += drop * chunkSize
+		s.n -= drop * size
+		s.dropped += drop * size
 	}
 }
 
@@ -120,6 +138,7 @@ func looksNumeric(v string) bool {
 // View is a consistent snapshot for reading entries by sequence number.
 type View struct {
 	chunks [][]*parse.Entry
+	bits   uint
 	First  int // first live sequence number
 	End    int // one past the last sequence number
 }
@@ -134,17 +153,21 @@ func (s *Store) Snapshot() View {
 		last := len(cs) - 1
 		cs[last] = cs[last][:len(cs[last]):len(cs[last])]
 	}
-	return View{chunks: cs, First: s.dropped, End: s.dropped + s.n}
+	return View{chunks: cs, bits: s.bits, First: s.dropped, End: s.dropped + s.n}
 }
 
-// At returns the entry with sequence number seq, or nil if evicted.
+// At returns the entry with sequence number seq, or nil if it was evicted
+// before the snapshot was taken or is outside [First, End).
 func (v View) At(seq int) *parse.Entry {
 	i := seq - v.First
 	if i < 0 || seq >= v.End {
 		return nil
 	}
-	return v.chunks[i>>chunkBits][i&(chunkSize-1)]
+	return v.chunks[i>>v.bits][i&(1<<v.bits-1)]
 }
+
+// Len returns the number of entries in the view.
+func (v View) Len() int { return v.End - v.First }
 
 // Stats is a summary for the UI.
 type Stats struct {
