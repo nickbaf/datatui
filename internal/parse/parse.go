@@ -756,6 +756,11 @@ func parseTime(s string) (time.Time, bool) {
 	for i := range timeLayouts {
 		if l := &timeLayouts[i]; l.words == words {
 			if t, ok := tryLayout(s, l); ok {
+				// Year 1 is Go's zero time, a placeholder for "no time";
+				// treat it as missing so the arrival time is used.
+				if t.Year() <= 1 {
+					return time.Time{}, false
+				}
 				return t, true
 			}
 		}

@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -177,8 +178,19 @@ func isPrepend(r rune) bool {
 		r >= 0x11a84 && r <= 0x11a89, r == 0x11d46, r == 0x11f02:
 		return true
 	}
-	return false
+	// The list above can go stale as Unicode adds characters, so also ask the
+	// width library: a character that merges with a following letter into a
+	// single cluster behaves like a prepend character. Answers are cached.
+	if v, ok := prependCache.Load(r); ok {
+		return v.(bool)
+	}
+	one := string(r)
+	glues := ansi.StringWidth(one+"a") != ansi.StringWidth(one)+1
+	prependCache.Store(r, glues)
+	return glues
 }
+
+var prependCache sync.Map // rune → bool
 
 // isExtend reports characters that attach to the previous one (combining
 // marks, joiners, variation selectors, skin tones).
