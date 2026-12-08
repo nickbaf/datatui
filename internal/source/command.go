@@ -112,12 +112,22 @@ func (c *Command) Run(ctx context.Context, sink Sink) error {
 			stderr.Close()
 		})
 	}
+	// Once the program has been waited for, its pid may be reused by an
+	// unrelated process, so nothing is signalled after exited is closed.
+	exited := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() {
 		stopGroup(cmd.Process, false)
-		time.AfterFunc(grace, func() {
-			stopGroup(cmd.Process, true)
-			time.AfterFunc(grace, closePipes)
-		})
+		select {
+		case <-exited:
+			return
+		case <-time.After(grace):
+		}
+		stopGroup(cmd.Process, true)
+		select {
+		case <-exited:
+		case <-time.After(grace):
+			closePipes()
+		}
 	})
 	defer stop()
 
@@ -138,6 +148,11 @@ func (c *Command) Run(ctx context.Context, sink Sink) error {
 	wg.Wait()
 	closePipes()
 	werr := cmd.Wait()
+	// The program has ended, but something it started in the background
+	// (with its output sent elsewhere, so the pipes closed) may still be
+	// running in its group. Stop that too: it must not outlive datatui.
+	stopLeftovers(cmd.Process, grace)
+	close(exited)
 	if ctx.Err() != nil {
 		return nil // stopped by us: nothing to report
 	}

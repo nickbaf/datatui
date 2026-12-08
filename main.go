@@ -277,12 +277,22 @@ func parseCLI(args []string) (*cli, error) {
 		// Allow flags after positional args: datatui app.log -f
 		rest := args
 		for len(rest) > 0 && !c.help {
+			before := rest
 			if err := parse(rest); err != nil {
 				return nil, err
 			}
 			rest = fs.Args()
+			afterDashes := len(rest) < len(before) && before[len(before)-len(rest)-1] == "--"
 			if len(rest) > 0 {
-				c.pos = append(c.pos, rest[0])
+				// @name after flags (datatui -q err @api) is the favorite,
+				// as it is first; after -- it is a file name.
+				if c.sub == "" && c.fav == "" && len(c.pos) == 0 && !afterDashes && strings.HasPrefix(rest[0], "@") {
+					if c.fav = config.SanitizeName(rest[0]); c.fav == "" {
+						return nil, errors.New("@ needs a favorite name, e.g. datatui @api (see datatui fav list)")
+					}
+				} else {
+					c.pos = append(c.pos, rest[0])
+				}
 				rest = rest[1:]
 			}
 		}

@@ -62,12 +62,26 @@ type Favorite struct {
 	extra map[string]json.RawMessage // keys this version does not know
 }
 
-// knownFavoriteKeys are the JSON keys of Favorite's fields.
+// knownFavoriteKeys are the JSON keys of Favorite's fields, lower-cased:
+// encoding/json matches keys to fields without regard to case, so any
+// spelling of these ("podregex", "Paths") is a field, not an unknown key.
 var knownFavoriteKeys = map[string]bool{
 	"name": true, "kind": true, "filter": true, "context": true, "namespace": true,
-	"allNamespaces": true, "selector": true, "podRegex": true, "pods": true,
+	"allnamespaces": true, "selector": true, "podregex": true, "pods": true,
 	"container": true, "since": true, "tail": true, "containers": true,
 	"paths": true, "follow": true, "command": true, "argv": true,
+}
+
+func knownFavoriteKey(k string) bool {
+	if knownFavoriteKeys[strings.ToLower(k)] {
+		return true
+	}
+	for known := range knownFavoriteKeys {
+		if strings.EqualFold(k, known) { // Unicode folding, as encoding/json does ("ſince")
+			return true
+		}
+	}
+	return false
 }
 
 // favoriteFields has Favorite's fields without its methods, for plain JSON.
@@ -84,7 +98,7 @@ func (f Favorite) MarshalJSON() ([]byte, error) {
 		return nil, err
 	}
 	for k, v := range f.extra {
-		if !knownFavoriteKeys[k] {
+		if !knownFavoriteKey(k) {
 			top[k] = v
 		}
 	}
@@ -106,7 +120,7 @@ func (f *Favorite) UnmarshalJSON(b []byte) error {
 	}
 	*f = Favorite(ff)
 	for k, v := range top {
-		if !knownFavoriteKeys[k] {
+		if !knownFavoriteKey(k) {
 			if f.extra == nil {
 				f.extra = map[string]json.RawMessage{}
 			}

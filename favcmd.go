@@ -109,16 +109,26 @@ func runFav(args []string, stdout, stderr io.Writer) error {
 		fmt.Fprintf(stdout, "Deleted favorite %q\n", removed)
 		return nil
 	case "add", "save":
-		if len(args) < 2 {
+		rest := args[1:]
+		force := false
+		isForce := func(a string) bool { return a == "--force" || a == "-force" }
+		for len(rest) > 0 && isForce(rest[0]) {
+			force, rest = true, rest[1:]
+		}
+		if len(rest) == 0 {
 			return errors.New("usage: datatui fav add NAME [--force] -- ARGS")
 		}
-		name := config.SanitizeName(args[1])
+		// The name comes first: a flag there ("-q", "--") is a mistake,
+		// not a name.
+		if strings.HasPrefix(rest[0], "-") {
+			return fmt.Errorf("%q is not a favorite name; the name comes first: datatui fav add NAME [--force] -- ARGS", rest[0])
+		}
+		name := config.SanitizeName(rest[0])
 		if name == "" {
 			return errors.New("the favorite needs a name")
 		}
-		rest := args[2:]
-		force := false
-		for len(rest) > 0 && (rest[0] == "--force" || rest[0] == "-force") {
+		rest = rest[1:]
+		for len(rest) > 0 && isForce(rest[0]) {
 			force, rest = true, rest[1:]
 		}
 		if len(rest) > 0 && rest[0] == "--" {
@@ -136,6 +146,9 @@ func runFav(args []string, stdout, stderr io.Writer) error {
 		}
 		if c.help || c.version {
 			return errors.New("fav add needs what to open, not -h or --version")
+		}
+		if c.fav != "" {
+			return errors.New("a favorite cannot point at another favorite")
 		}
 		srcs, _, _, err := c.sources(false)
 		if err != nil {

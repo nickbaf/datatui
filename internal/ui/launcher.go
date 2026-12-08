@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -422,6 +423,10 @@ func completePath(in string) (string, []string) {
 			pre = pre[:len(pre)-1]
 		}
 	}
+	// Never end inside a character ("é" and "è" share their first byte).
+	for !utf8.ValidString(pre) {
+		pre = pre[:len(pre)-1]
+	}
 	if len(names) > maxCands {
 		names = names[:maxCands]
 	}
@@ -515,9 +520,13 @@ func (l *launcher) listView(m *Model, x, y, w, h int, add func(string)) string {
 	n := 0 // rows added so far
 	line := func(s string) { add(s); n++ }
 	// zoneRow makes the row just added clickable (rows start below the
-	// box's top border, at y+1).
+	// box's top border, at y+1). Rows past the box's body are cut off when
+	// it is drawn, so they get no zone (it would cover the border, the
+	// footer or the blank lines below).
 	zoneRow := func(kind zoneKind, i int) {
-		m.addZone(zone{x: x + 1, y: y + n, w: w, h: 1, kind: kind, i: i})
+		if n <= h-1 {
+			m.addZone(zone{x: x + 1, y: y + n, w: w, h: 1, kind: kind, i: i})
+		}
 	}
 
 	in := l.filter.String()
@@ -621,7 +630,9 @@ func (l *launcher) fileView(m *Model, x, y, w, h int, add func(string)) string {
 		mark = "◼"
 	}
 	line(seg(sText, " "+mark+" keep following as it grows", cPanel) + seg(sFaint, "  ctrl+t", cPanel))
-	m.addZone(zone{x: x + 1, y: y + n, w: w, h: 1, kind: zFileFollow})
+	if n <= h-1 {
+		m.addZone(zone{x: x + 1, y: y + n, w: w, h: 1, kind: zFileFollow})
+	}
 	if fi.err != "" {
 		line(seg(levelStyle(parse.LevelError), " "+short(fi.err, w-2), cPanel))
 	} else {
@@ -634,7 +645,9 @@ func (l *launcher) fileView(m *Model, x, y, w, h int, add func(string)) string {
 			break
 		}
 		line(seg(sText, " "+short(filepath.Base(strings.TrimSuffix(c, string(filepath.Separator)))+suffixSep(c), w-2), cPanel))
-		m.addZone(zone{x: x + 1, y: y + n, w: w, h: 1, kind: zFileCand, i: i})
+		if n <= h-1 {
+			m.addZone(zone{x: x + 1, y: y + n, w: w, h: 1, kind: zFileCand, i: i})
+		}
 	}
 	return seg(sFaint, " tab complete · enter open · esc back", cPanel)
 }

@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"strconv"
 	"syscall"
+	"time"
 )
 
 func shellCommand(line string) *exec.Cmd {
@@ -30,3 +31,7 @@ func stopGroup(p *os.Process, kill bool) {
 		_ = p.Kill()
 	}
 }
+
+// stopLeftovers does nothing on Windows: once the program has ended its
+// pid may be reused, so taskkill /T cannot safely find what it left behind.
+func stopLeftovers(*os.Process, time.Duration) {}
