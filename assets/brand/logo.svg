@@ -1,80 +1,177 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <title>datatui mascot</title>
   <defs>
-    <!-- light "sticker" rim so the dark outlines stay readable on dark backgrounds -->
-    <filter id="sticker" x="-10%" y="-10%" width="120%" height="120%">
+    <clipPath id="mmon"><path d="M118 118 Q112 104 128 100 L360 92 Q382 92 384 112 L392 318 Q394 340 372 342 L132 350 Q110 352 108 330 Z"/></clipPath>
+    <clipPath id="mside"><path d="M372 98 Q404 108 420 132 L424 300 Q422 322 392 340 L384 112 Z"/></clipPath>
+    <clipPath id="mscr"><path d="M150 132 Q246 120 344 126 Q362 128 362 146 Q368 210 360 266 Q358 284 340 286 Q246 294 154 290 Q138 288 136 272 Q128 206 134 148 Q136 134 150 132 Z"/></clipPath>
+    <clipPath id="mlens"><circle cx="414" cy="236" r="58"/></clipPath>
+    <clipPath id="mburst"><path d="M481.6 165.7 L457.9 223.8 L504.6 288 L415.6 318.4 L431.8 382 L370.8 379.1 L347.4 473.8 L293.6 420.3 L226.1 501.9 L198.6 437.2 L124.6 491.6 L109 400 L65.7 372.7 L75.4 294.4 L25.4 257.2 L56.3 212.1 L20.5 154 L114.5 142.5 L93.8 41.8 L181.3 74.3 L206.1 3.9 L274.1 36.9 L328.3 22.8 L365.8 82.2 L438.1 55.2 L437.9 124.8 Z"/></clipPath>
+    <pattern id="mdots" width="14" height="14" patternUnits="userSpaceOnUse" patternTransform="rotate(30)"><circle cx="7.0" cy="7.0" r="3.4" fill="#d61f82" fill-opacity="1.0"/></pattern>
+    <pattern id="msdots" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(0)"><circle cx="3.5" cy="3.5" r="1.4" fill="#ffffff" fill-opacity="0.1"/></pattern>
+    <filter id="mrim" x="-10%" y="-10%" width="120%" height="120%">
       <feMorphology in="SourceAlpha" operator="dilate" radius="7" result="grown"/>
-      <feFlood flood-color="#f4f1ff"/>
+      <feFlood flood-color="#fffaf0"/>
       <feComposite in2="grown" operator="in" result="rim"/>
-      <feMerge><feMergeNode in="rim"/><feMergeNode in="SourceGraphic"/></feMerge>
+      <feMorphology in="SourceAlpha" operator="dilate" radius="10" result="grown2"/>
+      <feFlood flood-color="#1a1024" flood-opacity="0.35"/>
+      <feComposite in2="grown2" operator="in"/>
+      <feOffset dx="5" dy="7" result="drop"/>
+      <feMerge><feMergeNode in="drop"/><feMergeNode in="rim"/><feMergeNode in="SourceGraphic"/></feMerge>
     </filter>
   </defs>
-  <ellipse cx="246" cy="474" rx="150" ry="14" fill="#000" fill-opacity="0.22"/>
-  <g transform="translate(-10 0)" filter="url(#sticker)" stroke="#16181d" stroke-linecap="round" stroke-linejoin="round">
-    <!-- antenna -->
-    <path d="M256 124 Q248 96 268 72" fill="none" stroke-width="20"/>
-    <path d="M256 124 Q248 96 268 72" fill="none" stroke="#9d7cd8" stroke-width="6"/>
-    <circle cx="270" cy="62" r="18" fill="#e0af68" stroke-width="10"/>
-    <circle cx="264" cy="56" r="5" fill="#fff" stroke="none" fill-opacity="0.8"/>
-    <!-- feet -->
-    <ellipse cx="196" cy="438" rx="40" ry="24" fill="#9d7cd8" stroke-width="12"/>
-    <ellipse cx="316" cy="438" rx="40" ry="24" fill="#9d7cd8" stroke-width="12"/>
-    <!-- left arm (waving) -->
-    <path d="M104 316 Q70 300 62 250" fill="none" stroke-width="40"/>
-    <path d="M104 316 Q70 300 62 250" fill="none" stroke="#bb9af7" stroke-width="20"/>
-    <circle cx="60" cy="240" r="20" fill="#bb9af7" stroke-width="10"/>
-    <!-- right arm (behind body) -->
-    <path d="M400 326 Q444 318 466 268" fill="none" stroke-width="40"/>
-    <path d="M400 326 Q444 318 466 268" fill="none" stroke="#bb9af7" stroke-width="20"/>
-    <!-- body / window frame -->
-    <rect x="96" y="120" width="320" height="310" rx="64" fill="#bb9af7" stroke-width="12"/>
-    <path d="M112 300 L112 186 Q112 140 158 136" fill="none" stroke="#fff" stroke-opacity="0.35" stroke-width="8"/>
-    <!-- title bar dots -->
-    <circle cx="140" cy="152" r="10" fill="#f7768e" stroke-width="5"/>
-    <circle cx="170" cy="152" r="10" fill="#e0af68" stroke-width="5"/>
-    <circle cx="200" cy="152" r="10" fill="#9ece6a" stroke-width="5"/>
+  <g filter="url(#mrim)" stroke-linejoin="round" stroke-linecap="round">
+    <!-- jagged 90s starburst with halftone shading -->
+    <path d="M481.6 165.7 L457.9 223.8 L504.6 288 L415.6 318.4 L431.8 382 L370.8 379.1 L347.4 473.8 L293.6 420.3 L226.1 501.9 L198.6 437.2 L124.6 491.6 L109 400 L65.7 372.7 L75.4 294.4 L25.4 257.2 L56.3 212.1 L20.5 154 L114.5 142.5 L93.8 41.8 L181.3 74.3 L206.1 3.9 L274.1 36.9 L328.3 22.8 L365.8 82.2 L438.1 55.2 L437.9 124.8 Z" fill="#ff3ea5" stroke="#1a1024" stroke-width="10" stroke-linejoin="miter" stroke-miterlimit="10"/>
+    <g clip-path="url(#mburst)">
+      <path d="M481.6 165.7 L457.9 223.8 L504.6 288 L415.6 318.4 L431.8 382 L370.8 379.1 L347.4 473.8 L293.6 420.3 L226.1 501.9 L198.6 437.2 L124.6 491.6 L109 400 L65.7 372.7 L75.4 294.4 L25.4 257.2 L56.3 212.1 L20.5 154 L114.5 142.5 L93.8 41.8 L181.3 74.3 L206.1 3.9 L274.1 36.9 L328.3 22.8 L365.8 82.2 L438.1 55.2 L437.9 124.8 Z" fill="url(#mdots)" transform="translate(28 30)" opacity="0.9"/>
+      <rect x="0" y="0" width="512" height="512" fill="url(#mdots)" clip-path="url(#mburst)" opacity="0"/>
+    </g>
+
+    <path d="M66 314 Q70.5 325.5 82 330 Q70.5 334.5 66 346 Q61.5 334.5 50 330 Q61.5 325.5 66 314 Z" fill="#ffd23f" stroke="#1a1024" stroke-width="5" stroke-linejoin="round"/>
+    <path d="M462 391 Q465.6 400.4 475 404 Q465.6 407.6 462 417 Q458.4 407.6 449 404 Q458.4 400.4 462 391 Z" fill="#19d3c5" stroke="#1a1024" stroke-width="5" stroke-linejoin="round"/>
+    <path d="M94 80 Q97.4 88.6 106 92 Q97.4 95.4 94 104 Q90.6 95.4 82 92 Q90.6 88.6 94 80 Z" fill="#19d3c5" stroke="#1a1024" stroke-width="5" stroke-linejoin="round"/>
+    <!-- floor shadow -->
+    <ellipse cx="258" cy="452" rx="138" ry="18" fill="#d61f82" clip-path="url(#mburst)"/>
+    <g transform="rotate(-3 256 300)">
+
+    <!-- legs (rubber hose) -->
+    <path d="M206 344 Q200 372 186 396" fill="none" stroke="#1a1024" stroke-width="17"/>
+    <path d="M304 340 Q316 366 328 392" fill="none" stroke="#1a1024" stroke-width="17"/>
+    <!-- sneakers: chunky red high-tops -->
+    
+    <g transform="translate(176 430) scale(-1.32 1.32)" stroke="#1a1024" stroke-width="7" stroke-linejoin="round" stroke-linecap="round">
+      <path d="M-20 -26 L16 -28 Q20 -10 24 -4 Q52 -2 56 14 L58 22 L-28 22 Q-32 0 -20 -26 Z" fill="#ff4d4d"/>
+      <path d="M-26 10 L58 10" stroke-width="0"/>
+      <path d="M-30 14 L60 14 Q62 30 50 30 L-26 30 Q-34 28 -30 14 Z" fill="#fffaf0"/>
+      <path d="M-22 -16 L14 -18" stroke="#fffaf0" stroke-width="7"/>
+      <path d="M-22 -16 L14 -18" fill="none" stroke-width="0"/>
+      <path d="M22 -2 L30 -12 M34 0 L42 -8" stroke-width="5"/>
+      <circle cx="-6" cy="0" r="6" fill="#ffd23f" stroke-width="5"/>
+      <path d="M-24 -22 L18 -24" fill="none" stroke-width="7"/>
+    </g>
+    
+    <g transform="translate(338 426) scale(1.32 1.32)" stroke="#1a1024" stroke-width="7" stroke-linejoin="round" stroke-linecap="round">
+      <path d="M-20 -26 L16 -28 Q20 -10 24 -4 Q52 -2 56 14 L58 22 L-28 22 Q-32 0 -20 -26 Z" fill="#ff4d4d"/>
+      <path d="M-26 10 L58 10" stroke-width="0"/>
+      <path d="M-30 14 L60 14 Q62 30 50 30 L-26 30 Q-34 28 -30 14 Z" fill="#fffaf0"/>
+      <path d="M-22 -16 L14 -18" stroke="#fffaf0" stroke-width="7"/>
+      <path d="M-22 -16 L14 -18" fill="none" stroke-width="0"/>
+      <path d="M22 -2 L30 -12 M34 0 L42 -8" stroke-width="5"/>
+      <circle cx="-6" cy="0" r="6" fill="#ffd23f" stroke-width="5"/>
+      <path d="M-24 -22 L18 -24" fill="none" stroke-width="7"/>
+    </g>
+
+
+    <!-- left arm: thumbs up -->
+    <path d="M116 232 Q70 236 58 192" fill="none" stroke="#1a1024" stroke-width="16"/>
+    
+    <g transform="translate(56 168) rotate(-8)" stroke="#1a1024" stroke-width="7" stroke-linejoin="round" stroke-linecap="round">
+      <path d="M-16 26 L-18 40 Q0 48 18 40 L16 26 Z" fill="#fffaf0"/>
+      <path d="M-22 -4 Q-24 -12 -16 -14 L-6 -14 L-8 -38 Q-8 -50 2 -50 Q12 -50 12 -36 L10 -14 L20 -14 Q30 -14 30 -4 Q30 4 24 6 Q32 10 28 18 Q32 24 24 30 L-14 30 Q-24 30 -24 18 Z" fill="#fffaf0"/>
+      <path d="M2 -4 L24 -4 M4 8 L26 8 M4 19 L24 19" fill="none" stroke-width="5"/>
+    </g>
+
+    <!-- monitor side (depth) -->
+    <path d="M372 98 Q404 108 420 132 L424 300 Q422 322 392 340 L384 112 Z" fill="#dcc38f" stroke="#1a1024" stroke-width="11"/>
+    <g clip-path="url(#mside)">
+      <path d="M392 120 L430 140 L430 340 L392 340 Z" fill="#c4a66e"/>
+      <path d="M398 170 L414 176 M398 196 L414 202 M398 222 L414 228 M398 248 L414 254" stroke="#1a1024" stroke-width="5" stroke-opacity="0.55"/>
+    </g>
+    <path d="M372 98 Q404 108 420 132 L424 300 Q422 322 392 340 L384 112 Z" fill="none" stroke="#1a1024" stroke-width="11"/>
+
+    <!-- monitor front with cel shading -->
+    <path d="M118 118 Q112 104 128 100 L360 92 Q382 92 384 112 L392 318 Q394 340 372 342 L132 350 Q110 352 108 330 Z" fill="#f4e6c4"/>
+    <g clip-path="url(#mmon)">
+      <path d="M100 324 L400 312 L400 360 L100 360 Z" fill="#dcc38f"/>
+      <path d="M370 90 L400 90 L400 360 L366 360 Z" fill="#dcc38f"/>
+    </g>
+    <path d="M118 118 Q112 104 128 100 L360 92 Q382 92 384 112 L392 318 Q394 340 372 342 L132 350 Q110 352 108 330 Z" fill="none" stroke="#1a1024" stroke-width="12"/>
+    <path d="M124 300 L122 128 Q122 112 138 112 L230 108" fill="none" stroke="#ffffff" stroke-width="7" stroke-opacity="0.9"/>
+
     <!-- screen -->
-    <rect x="124" y="178" width="264" height="222" rx="36" fill="#1f2230" stroke-width="10"/>
-    <!-- prompt -->
-    <path d="M150 200 L160 208 L150 216" fill="none" stroke="#9ece6a" stroke-width="5"/>
-    <rect x="168" y="202" width="10" height="16" rx="2" fill="#e0af68" stroke="none"/>
-    <!-- eyes -->
-    <ellipse cx="204" cy="262" rx="30" ry="36" fill="#fff" stroke="none"/>
-    <ellipse cx="308" cy="262" rx="30" ry="36" fill="#fff" stroke="none"/>
-    <circle cx="212" cy="268" r="17" fill="#16181d" stroke="none"/>
-    <circle cx="316" cy="268" r="17" fill="#16181d" stroke="none"/>
-    <circle cx="205" cy="260" r="6" fill="#fff" stroke="none"/>
-    <circle cx="309" cy="260" r="6" fill="#fff" stroke="none"/>
-    <!-- blush -->
-    <ellipse cx="164" cy="308" rx="16" ry="9" fill="#f7768e" fill-opacity="0.75" stroke="none"/>
-    <ellipse cx="348" cy="308" rx="16" ry="9" fill="#f7768e" fill-opacity="0.75" stroke="none"/>
-    <!-- mouth -->
-    <path d="M236 300 Q256 302 276 300 Q272 328 256 328 Q240 328 236 300 Z" fill="#f7768e" stroke="#f7768e" stroke-width="4"/>
-    <path d="M246 320 Q256 312 266 320 Q262 326 256 326 Q250 326 246 320 Z" fill="#ffc2cf" stroke="none"/>
-    <!-- histogram -->
-    <g stroke="none">
-      <rect x="160" y="366" width="18" height="16" rx="4" fill="#7aa2f7"/>
-      <rect x="186" y="356" width="18" height="26" rx="4" fill="#7aa2f7"/>
-      <rect x="212" y="346" width="18" height="36" rx="4" fill="#7aa2f7"/>
-      <rect x="238" y="360" width="18" height="22" rx="4" fill="#7aa2f7"/>
-      <rect x="264" y="340" width="18" height="42" rx="4" fill="#9ece6a"/>
-      <rect x="290" y="352" width="18" height="30" rx="4" fill="#7aa2f7"/>
-      <rect x="316" y="362" width="18" height="20" rx="4" fill="#e0af68"/>
-      <rect x="342" y="368" width="18" height="14" rx="4" fill="#f7768e"/>
+    <path d="M150 132 Q246 120 344 126 Q362 128 362 146 Q368 210 360 266 Q358 284 340 286 Q246 294 154 290 Q138 288 136 272 Q128 206 134 148 Q136 134 150 132 Z" fill="#123a4a"/>
+    <g clip-path="url(#mscr)">
+      <rect x="120" y="120" width="260" height="180" fill="url(#msdots)"/>
+      <path d="M128 120 L250 120 L150 300 L128 300 Z" fill="#1d5d6e" opacity="0.8"/>
+      <!-- histogram glowing along the bottom of the screen -->
+      <g stroke="none">
+        <rect x="160" y="262" width="16" height="22" rx="3" fill="#19d3c5"/>
+        <rect x="182" y="250" width="16" height="34" rx="3" fill="#19d3c5"/>
+        <rect x="204" y="256" width="16" height="28" rx="3" fill="#a6e22e"/>
+        <rect x="226" y="240" width="16" height="44" rx="3" fill="#ffd23f"/>
+        <rect x="248" y="258" width="16" height="26" rx="3" fill="#19d3c5"/>
+        <rect x="270" y="246" width="16" height="38" rx="3" fill="#ff3ea5"/>
+        <rect x="292" y="262" width="16" height="22" rx="3" fill="#19d3c5"/>
+        <rect x="314" y="254" width="16" height="30" rx="3" fill="#a6e22e"/>
+      </g>
     </g>
-    <!-- magnifier -->
-    <path d="M444 234 L490 290" fill="none" stroke-width="30"/>
-    <path d="M444 234 L490 290" fill="none" stroke="#e0af68" stroke-width="14"/>
-    <circle cx="410" cy="196" r="52" fill="#16181d" stroke-width="12"/>
-    <circle cx="410" cy="196" r="46" fill="#c0d4ff" stroke="#7aa2f7" stroke-width="8"/>
-    <g stroke="none">
-      <rect x="382" y="178" width="40" height="8" rx="4" fill="#7aa2f7"/>
-      <rect x="426" y="178" width="14" height="8" rx="4" fill="#9ece6a"/>
-      <rect x="382" y="194" width="24" height="8" rx="4" fill="#bb9af7"/>
-      <rect x="410" y="194" width="30" height="8" rx="4" fill="#7aa2f7"/>
-      <rect x="382" y="210" width="50" height="8" rx="4" fill="#f7768e"/>
+
+    <!-- face on the screen -->
+    <g stroke="#1a1024" stroke-width="7">
+      <!-- eyes: big, one squinting with attitude -->
+      <ellipse cx="208" cy="186" rx="34" ry="42" fill="#fffaf0"/>
+      <ellipse cx="294" cy="182" rx="36" ry="46" fill="#fffaf0"/>
+      <circle cx="222" cy="194" r="17" fill="#1a1024" stroke="none"/>
+      <circle cx="310" cy="190" r="19" fill="#1a1024" stroke="none"/>
+      <circle cx="216" cy="186" r="6" fill="#fffaf0" stroke="none"/>
+      <circle cx="303" cy="181" r="7" fill="#fffaf0" stroke="none"/>
+      <!-- half-lowered lid on the left eye = "hmm, let's see..." -->
+      <path d="M172 176 Q174 142 210 142 Q244 146 244 178 Q208 164 172 176 Z" fill="#1d5d6e"/>
+      <!-- brows -->
+      <path d="M168 136 Q196 120 236 132" fill="none" stroke-width="10"/>
+      <path d="M262 118 Q290 98 330 110" fill="none" stroke-width="10"/>
+      <!-- smirk -->
+      <path d="M214 226 Q256 238 300 218 Q296 250 262 254 Q228 254 214 226 Z" fill="#1a1024" stroke="#fffaf0" stroke-width="6"/>
+      <path d="M232 238 Q262 232 286 230 Q284 246 262 246 Q240 246 232 238 Z" fill="#ff3ea5" stroke="none"/>
+      <path d="M228 232 L252 234 L250 240 L230 238 Z" fill="#fffaf0" stroke="none"/>
     </g>
-    <path d="M384 170 Q390 158 404 154" fill="none" stroke="#fff" stroke-width="7" stroke-opacity="0.9"/>
-    <circle cx="466" cy="262" r="20" fill="#bb9af7" stroke-width="10"/>
+    <!-- glass glare -->
+    <path d="M150 150 Q154 138 168 136" fill="none" stroke="#ffffff" stroke-width="7" stroke-opacity="0.85"/>
+    <path d="M146 172 L148 162" fill="none" stroke="#ffffff" stroke-width="7" stroke-opacity="0.85"/>
+    <path d="M150 132 Q246 120 344 126 Q362 128 362 146 Q368 210 360 266 Q358 284 340 286 Q246 294 154 290 Q138 288 136 272 Q128 206 134 148 Q136 134 150 132 Z" fill="none" stroke="#1a1024" stroke-width="11"/>
+
+    <!-- chin: logo badge, power button and LED -->
+    <rect x="150" y="306" width="74" height="22" rx="6" fill="#dcc38f" stroke="#1a1024" stroke-width="6"/>
+    <path d="M160 317 L214 317" stroke="#1a1024" stroke-width="4" stroke-dasharray="6 5"/>
+    <circle cx="340" cy="316" r="13" fill="#ff4d4d" stroke="#1a1024" stroke-width="6"/>
+    <circle cx="336" cy="312" r="4" fill="#ffffff" fill-opacity="0.8"/>
+    <circle cx="308" cy="316" r="6" fill="#a6e22e" stroke="#1a1024" stroke-width="5"/>
+
+    <!-- right arm reaches out with the magnifying glass -->
+    <path d="M392 318 Q418 372 464 352" fill="none" stroke="#1a1024" stroke-width="16"/>
+    <!-- handle -->
+    <path d="M454 278 L484 322" stroke="#1a1024" stroke-width="28"/>
+    <path d="M454 278 L484 322" stroke="#7b3fe4" stroke-width="15"/>
+    <path d="M452 280 L466 300" stroke="#ffffff" stroke-opacity="0.5" stroke-width="4"/>
+    
+    <g transform="translate(472 306) rotate(20)" stroke="#1a1024" stroke-width="7" stroke-linejoin="round" stroke-linecap="round">
+      <path d="M-6 26 L-4 42 Q12 48 26 40 L22 24 Z" fill="#fffaf0"/>
+      <path d="M-20 -26 Q-6 -36 18 -30 Q32 -24 32 -6 Q32 14 22 26 Q6 32 -10 28 Z" fill="#fffaf0"/>
+      <rect x="-34" y="-28" width="30" height="16" rx="8" fill="#fffaf0"/>
+      <rect x="-36" y="-12" width="32" height="16" rx="8" fill="#fffaf0"/>
+      <rect x="-34" y="4" width="30" height="16" rx="8" fill="#fffaf0"/>
+      <rect x="-30" y="20" width="24" height="14" rx="7" fill="#fffaf0"/>
+      <path d="M-8 -34 Q2 -46 14 -40 Q18 -32 8 -26" fill="#fffaf0"/>
+    </g>
+    <!-- lens: magnified log lines -->
+    <circle cx="414" cy="236" r="58" fill="#bff3ff"/>
+    <g clip-path="url(#mlens)" stroke="none">
+      <rect x="364" y="202" width="18" height="16" rx="5" fill="#a6e22e"/>
+      <rect x="388" y="202" width="62" height="16" rx="5" fill="#7b3fe4" fill-opacity="0.6"/>
+      <rect x="364" y="228" width="18" height="16" rx="5" fill="#ff4d4d"/>
+      <rect x="388" y="228" width="80" height="16" rx="5" fill="#ff3ea5"/>
+      <rect x="364" y="254" width="18" height="16" rx="5" fill="#f0a81c"/>
+      <rect x="388" y="254" width="44" height="16" rx="5" fill="#7b3fe4" fill-opacity="0.6"/>
+      <path d="M368 240 L416 192" stroke="#ffffff" stroke-opacity="0.8" stroke-width="13" stroke-linecap="round"/>
+      <path d="M384 262 L436 210" stroke="#ffffff" stroke-opacity="0.6" stroke-width="5" stroke-linecap="round"/>
+
+    </g>
+    <circle cx="414" cy="236" r="58" fill="none" stroke="#1a1024" stroke-width="26"/>
+    <circle cx="414" cy="236" r="58" fill="none" stroke="#ffd23f" stroke-width="12"/>
+    <path d="M374 210 A58 58 0 0 1 406 179" fill="none" stroke="#ffffff" stroke-width="4" stroke-opacity="0.9"/>
+
+    </g>
+    <path d="M472 139 Q475.1 146.9 483 150 Q475.1 153.1 472 161 Q468.9 153.1 461 150 Q468.9 146.9 472 139 Z" fill="#ffd23f" stroke="#1a1024" stroke-width="5" stroke-linejoin="round"/>
+
   </g>
 </svg>
