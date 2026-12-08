@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <title>datatui</title>
+  <!-- simplified mascot face for tiny sizes: no arms, no magnifier, fewer details -->
+  <g stroke="#16181d" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="8" y="12" width="112" height="108" rx="26" fill="#bb9af7" stroke-width="8"/>
+    <circle cx="26" cy="27" r="4.5" fill="#f7768e" stroke="none"/>
+    <circle cx="39" cy="27" r="4.5" fill="#e0af68" stroke="none"/>
+    <circle cx="52" cy="27" r="4.5" fill="#9ece6a" stroke="none"/>
+    <rect x="18" y="38" width="92" height="72" rx="14" fill="#1f2230" stroke-width="6"/>
+    <ellipse cx="47" cy="66" rx="12" ry="14" fill="#fff" stroke="none"/>
+    <ellipse cx="81" cy="66" rx="12" ry="14" fill="#fff" stroke="none"/>
+    <circle cx="50" cy="69" r="7" fill="#16181d" stroke="none"/>
+    <circle cx="84" cy="69" r="7" fill="#16181d" stroke="none"/>
+    <circle cx="47" cy="65" r="2.6" fill="#fff" stroke="none"/>
+    <circle cx="81" cy="65" r="2.6" fill="#fff" stroke="none"/>
+    <path d="M56 88 Q64 90 72 88 Q70 98 64 98 Q58 98 56 88 Z" fill="#f7768e" stroke="#f7768e" stroke-width="2"/>
+    <ellipse cx="31" cy="86" rx="6" ry="3.5" fill="#f7768e" fill-opacity="0.75" stroke="none"/>
+    <ellipse cx="97" cy="86" rx="6" ry="3.5" fill="#f7768e" fill-opacity="0.75" stroke="none"/>
+  </g>
+</svg>

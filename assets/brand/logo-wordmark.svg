@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 400" width="1200" height="400">
+  <title>datatui</title>
+  <g transform="translate(52 36) scale(0.64)">
+  <defs>
+    <!-- light "sticker" rim so the dark outlines stay readable on dark backgrounds -->
+    <filter id="sticker" x="-10%" y="-10%" width="120%" height="120%">
+      <feMorphology in="SourceAlpha" operator="dilate" radius="7" result="grown"/>
+      <feFlood flood-color="#f4f1ff"/>
+      <feComposite in2="grown" operator="in" result="rim"/>
+      <feMerge><feMergeNode in="rim"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <ellipse cx="246" cy="474" rx="150" ry="14" fill="#000" fill-opacity="0.22"/>
+  <g transform="translate(-10 0)" filter="url(#sticker)" stroke="#16181d" stroke-linecap="round" stroke-linejoin="round">
+    <!-- antenna -->
+    <path d="M256 124 Q248 96 268 72" fill="none" stroke-width="20"/>
+    <path d="M256 124 Q248 96 268 72" fill="none" stroke="#9d7cd8" stroke-width="6"/>
+    <circle cx="270" cy="62" r="18" fill="#e0af68" stroke-width="10"/>
+    <circle cx="264" cy="56" r="5" fill="#fff" stroke="none" fill-opacity="0.8"/>
+    <!-- feet -->
+    <ellipse cx="196" cy="438" rx="40" ry="24" fill="#9d7cd8" stroke-width="12"/>
+    <ellipse cx="316" cy="438" rx="40" ry="24" fill="#9d7cd8" stroke-width="12"/>
+    <!-- left arm (waving) -->
+    <path d="M104 316 Q70 300 62 250" fill="none" stroke-width="40"/>
+    <path d="M104 316 Q70 300 62 250" fill="none" stroke="#bb9af7" stroke-width="20"/>
+    <circle cx="60" cy="240" r="20" fill="#bb9af7" stroke-width="10"/>
+    <!-- right arm (behind body) -->
+    <path d="M400 326 Q444 318 466 268" fill="none" stroke-width="40"/>
+    <path d="M400 326 Q444 318 466 268" fill="none" stroke="#bb9af7" stroke-width="20"/>
+    <!-- body / window frame -->
+    <rect x="96" y="120" width="320" height="310" rx="64" fill="#bb9af7" stroke-width="12"/>
+    <path d="M112 300 L112 186 Q112 140 158 136" fill="none" stroke="#fff" stroke-opacity="0.35" stroke-width="8"/>
+    <!-- title bar dots -->
+    <circle cx="140" cy="152" r="10" fill="#f7768e" stroke-width="5"/>
+    <circle cx="170" cy="152" r="10" fill="#e0af68" stroke-width="5"/>
+    <circle cx="200" cy="152" r="10" fill="#9ece6a" stroke-width="5"/>
+    <!-- screen -->
+    <rect x="124" y="178" width="264" height="222" rx="36" fill="#1f2230" stroke-width="10"/>
+    <!-- prompt -->
+    <path d="M150 200 L160 208 L150 216" fill="none" stroke="#9ece6a" stroke-width="5"/>
+    <rect x="168" y="202" width="10" height="16" rx="2" fill="#e0af68" stroke="none"/>
+    <!-- eyes -->
+    <ellipse cx="204" cy="262" rx="30" ry="36" fill="#fff" stroke="none"/>
+    <ellipse cx="308" cy="262" rx="30" ry="36" fill="#fff" stroke="none"/>
+    <circle cx="212" cy="268" r="17" fill="#16181d" stroke="none"/>
+    <circle cx="316" cy="268" r="17" fill="#16181d" stroke="none"/>
+    <circle cx="205" cy="260" r="6" fill="#fff" stroke="none"/>
+    <circle cx="309" cy="260" r="6" fill="#fff" stroke="none"/>
+    <!-- blush -->
+    <ellipse cx="164" cy="308" rx="16" ry="9" fill="#f7768e" fill-opacity="0.75" stroke="none"/>
+    <ellipse cx="348" cy="308" rx="16" ry="9" fill="#f7768e" fill-opacity="0.75" stroke="none"/>
+    <!-- mouth -->
+    <path d="M236 300 Q256 302 276 300 Q272 328 256 328 Q240 328 236 300 Z" fill="#f7768e" stroke="#f7768e" stroke-width="4"/>
+    <path d="M246 320 Q256 312 266 320 Q262 326 256 326 Q250 326 246 320 Z" fill="#ffc2cf" stroke="none"/>
+    <!-- histogram -->
+    <g stroke="none">
+      <rect x="160" y="366" width="18" height="16" rx="4" fill="#7aa2f7"/>
+      <rect x="186" y="356" width="18" height="26" rx="4" fill="#7aa2f7"/>
+      <rect x="212" y="346" width="18" height="36" rx="4" fill="#7aa2f7"/>
+      <rect x="238" y="360" width="18" height="22" rx="4" fill="#7aa2f7"/>
+      <rect x="264" y="340" width="18" height="42" rx="4" fill="#9ece6a"/>
+      <rect x="290" y="352" width="18" height="30" rx="4" fill="#7aa2f7"/>
+      <rect x="316" y="362" width="18" height="20" rx="4" fill="#e0af68"/>
+      <rect x="342" y="368" width="18" height="14" rx="4" fill="#f7768e"/>
+    </g>
+    <!-- magnifier -->
+    <path d="M444 234 L490 290" fill="none" stroke-width="30"/>
+    <path d="M444 234 L490 290" fill="none" stroke="#e0af68" stroke-width="14"/>
+    <circle cx="410" cy="196" r="52" fill="#16181d" stroke-width="12"/>
+    <circle cx="410" cy="196" r="46" fill="#c0d4ff" stroke="#7aa2f7" stroke-width="8"/>
+    <g stroke="none">
+      <rect x="382" y="178" width="40" height="8" rx="4" fill="#7aa2f7"/>
+      <rect x="426" y="178" width="14" height="8" rx="4" fill="#9ece6a"/>
+      <rect x="382" y="194" width="24" height="8" rx="4" fill="#bb9af7"/>
+      <rect x="410" y="194" width="30" height="8" rx="4" fill="#7aa2f7"/>
+      <rect x="382" y="210" width="50" height="8" rx="4" fill="#f7768e"/>
+    </g>
+    <path d="M384 170 Q390 158 404 154" fill="none" stroke="#fff" stroke-width="7" stroke-opacity="0.9"/>
+    <circle cx="466" cy="262" r="20" fill="#bb9af7" stroke-width="10"/>
+  </g>
+</g>
+  <g transform="translate(420 268) scale(0.95)" filter="url(#sticker)" stroke="#16181d" stroke-width="16" stroke-linejoin="round" paint-order="stroke">
+    <path d="M100.6 -148Q105.8 -148 109.2 -144.6Q112.6 -141.2 112.6 -135.8V-12.2Q112.6 -7 109.2 -3.5Q105.8 0 100.6 0Q95.4 0 92 -3.5Q88.6 -7 88.6 -12.2V-22L93 -20.2Q93 -17.6 90.2 -13.9Q87.4 -10.2 82.6 -6.6Q77.8 -3 71.3 -0.5Q64.8 2 57.2 2Q43.4 2 32.2 -5.1Q21 -12.2 14.5 -24.7Q8 -37.2 8 -53.4Q8 -69.8 14.5 -82.3Q21 -94.8 32 -101.9Q43 -109 56.4 -109Q65 -109 72.2 -106.4Q79.4 -103.8 84.7 -99.8Q90 -95.8 92.9 -91.7Q95.8 -87.6 95.8 -84.8L88.6 -82.2V-135.8Q88.6 -141 92 -144.5Q95.4 -148 100.6 -148ZM60.2 -20Q69 -20 75.6 -24.4Q82.2 -28.8 85.9 -36.4Q89.6 -44 89.6 -53.4Q89.6 -63 85.9 -70.6Q82.2 -78.2 75.6 -82.6Q69 -87 60.2 -87Q51.6 -87 45 -82.6Q38.4 -78.2 34.7 -70.6Q31 -63 31 -53.4Q31 -44 34.7 -36.4Q38.4 -28.8 45 -24.4Q51.6 -20 60.2 -20ZM236.2 -109Q241.4 -109 244.8 -105.6Q248.2 -102.2 248.2 -96.8V-12.2Q248.2 -7 244.8 -3.5Q241.4 0 236.2 0Q231 0 227.6 -3.5Q224.2 -7 224.2 -12.2V-22L228.6 -20.2Q228.6 -17.6 225.8 -13.9Q223 -10.2 218.2 -6.6Q213.4 -3 206.9 -0.5Q200.4 2 192.8 2Q179 2 167.8 -5.1Q156.6 -12.2 150.1 -24.7Q143.6 -37.2 143.6 -53.4Q143.6 -69.8 150.1 -82.3Q156.6 -94.8 167.6 -101.9Q178.6 -109 192 -109Q200.6 -109 207.8 -106.4Q215 -103.8 220.3 -99.8Q225.6 -95.8 228.5 -91.7Q231.4 -87.6 231.4 -84.8L224.2 -82.2V-96.8Q224.2 -102 227.6 -105.5Q231 -109 236.2 -109ZM195.8 -20Q204.6 -20 211.2 -24.4Q217.8 -28.8 221.5 -36.4Q225.2 -44 225.2 -53.4Q225.2 -63 221.5 -70.6Q217.8 -78.2 211.2 -82.6Q204.6 -87 195.8 -87Q187.2 -87 180.6 -82.6Q174 -78.2 170.3 -70.6Q166.6 -63 166.6 -53.4Q166.6 -44 170.3 -36.4Q174 -28.8 180.6 -24.4Q187.2 -20 195.8 -20ZM285.4 -105H332.8Q337.6 -105 340.8 -101.8Q344 -98.6 344 -93.8Q344 -89.2 340.8 -86.1Q337.6 -83 332.8 -83H285.4Q280.6 -83 277.4 -86.2Q274.2 -89.4 274.2 -94.2Q274.2 -98.8 277.4 -101.9Q280.6 -105 285.4 -105ZM306.8 -130Q312 -130 315.3 -126.5Q318.6 -123 318.6 -117.8V-28.8Q318.6 -26 319.7 -24.2Q320.8 -22.4 322.7 -21.6Q324.6 -20.8 326.8 -20.8Q329.2 -20.8 331.2 -21.7Q333.2 -22.6 335.8 -22.6Q338.6 -22.6 340.9 -20Q343.2 -17.4 343.2 -12.8Q343.2 -7.2 337.1 -3.6Q331 0 324 0Q319.8 0 314.7 -0.7Q309.6 -1.4 305.1 -4.1Q300.6 -6.8 297.6 -12.4Q294.6 -18 294.6 -27.8V-117.8Q294.6 -123 298.1 -126.5Q301.6 -130 306.8 -130ZM463.6 -109Q468.8 -109 472.2 -105.6Q475.6 -102.2 475.6 -96.8V-12.2Q475.6 -7 472.2 -3.5Q468.8 0 463.6 0Q458.4 0 455 -3.5Q451.6 -7 451.6 -12.2V-22L456 -20.2Q456 -17.6 453.2 -13.9Q450.4 -10.2 445.6 -6.6Q440.8 -3 434.3 -0.5Q427.8 2 420.2 2Q406.4 2 395.2 -5.1Q384 -12.2 377.5 -24.7Q371 -37.2 371 -53.4Q371 -69.8 377.5 -82.3Q384 -94.8 395 -101.9Q406 -109 419.4 -109Q428 -109 435.2 -106.4Q442.4 -103.8 447.7 -99.8Q453 -95.8 455.9 -91.7Q458.8 -87.6 458.8 -84.8L451.6 -82.2V-96.8Q451.6 -102 455 -105.5Q458.4 -109 463.6 -109ZM423.2 -20Q432 -20 438.6 -24.4Q445.2 -28.8 448.9 -36.4Q452.6 -44 452.6 -53.4Q452.6 -63 448.9 -70.6Q445.2 -78.2 438.6 -82.6Q432 -87 423.2 -87Q414.6 -87 408 -82.6Q401.4 -78.2 397.7 -70.6Q394 -63 394 -53.4Q394 -44 397.7 -36.4Q401.4 -28.8 408 -24.4Q414.6 -20 423.2 -20Z" fill="#7aa2f7"/>
+    <path transform="translate(498.6 0)" d="M14.2 -105H61.6Q66.4 -105 69.6 -101.8Q72.8 -98.6 72.8 -93.8Q72.8 -89.2 69.6 -86.1Q66.4 -83 61.6 -83H14.2Q9.4 -83 6.2 -86.2Q3 -89.4 3 -94.2Q3 -98.8 6.2 -101.9Q9.4 -105 14.2 -105ZM35.6 -130Q40.8 -130 44.1 -126.5Q47.4 -123 47.4 -117.8V-28.8Q47.4 -26 48.5 -24.2Q49.6 -22.4 51.5 -21.6Q53.4 -20.8 55.6 -20.8Q58 -20.8 60 -21.7Q62 -22.6 64.6 -22.6Q67.4 -22.6 69.7 -20Q72 -17.4 72 -12.8Q72 -7.2 65.9 -3.6Q59.8 0 52.8 0Q48.6 0 43.5 -0.7Q38.4 -1.4 33.9 -4.1Q29.4 -6.8 26.4 -12.4Q23.4 -18 23.4 -27.8V-117.8Q23.4 -123 26.9 -126.5Q30.4 -130 35.6 -130ZM184.2 -107Q189.4 -107 192.8 -103.5Q196.2 -100 196.2 -94.8V-44Q196.2 -22.8 184.4 -10.4Q172.6 2 150.4 2Q128.2 2 116.5 -10.4Q104.8 -22.8 104.8 -44V-94.8Q104.8 -100 108.2 -103.5Q111.6 -107 116.8 -107Q122 -107 125.4 -103.5Q128.8 -100 128.8 -94.8V-44Q128.8 -31.8 134.2 -25.9Q139.6 -20 150.4 -20Q161.4 -20 166.8 -25.9Q172.2 -31.8 172.2 -44V-94.8Q172.2 -100 175.6 -103.5Q179 -107 184.2 -107ZM254.8 -12.2Q254.8 -7 251.4 -3.5Q248 0 242.8 0Q237.6 0 234.2 -3.5Q230.8 -7 230.8 -12.2V-94.8Q230.8 -100 234.2 -103.5Q237.6 -107 242.8 -107Q248 -107 251.4 -103.5Q254.8 -100 254.8 -94.8ZM242.6 -120Q235.8 -120 233 -122.2Q230.2 -124.4 230.2 -130V-133.8Q230.2 -139.6 233.3 -141.7Q236.4 -143.8 242.8 -143.8Q249.8 -143.8 252.6 -141.6Q255.4 -139.4 255.4 -133.8V-130Q255.4 -124.2 252.4 -122.1Q249.4 -120 242.6 -120Z" fill="#bb9af7"/>
+  </g>
+</svg>
