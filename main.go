@@ -5,10 +5,14 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"regexp"
+	"runtime/debug"
 	"strings"
+	"syscall"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -21,7 +25,20 @@ import (
 	"github.com/nickbaf/datatui/internal/ui"
 )
 
+// version is set by -ldflags -X main.version (Makefile, goreleaser). A plain
+// `go install ...@vX` has no ldflags, so resolveVersion falls back to the
+// module version Go stamps into the binary.
 var version = "dev"
+
+func resolveVersion(ldflags string, readBuildInfo func() (*debug.BuildInfo, bool)) string {
+	if ldflags != "dev" {
+		return ldflags
+	}
+	if bi, ok := readBuildInfo(); ok && bi.Main.Version != "" && bi.Main.Version != "(devel)" {
+		return bi.Main.Version
+	}
+	return ldflags
+}
 
 const usage = `datatui — a log explorer for the terminal
 
@@ -42,7 +59,7 @@ K8S FLAGS
   -l SELECTOR     label selector, e.g. app=api,tier!=cache
   --pod REGEX     only pods whose name matches
   -c CONTAINER    only this container
-  --since 10m     how far back to start · --tail N lines per container
+  --since 10m     how far back to start (0 = all) · --tail N lines per container
 
 Inside the app press ? for help.
 `
@@ -60,7 +77,10 @@ func run(args []string) error {
 		sub, args = args[0], args[1:]
 	}
 	fs := flag.NewFlagSet("datatui", flag.ContinueOnError)
-	fs.Usage = func() { fmt.Fprint(os.Stderr, usage) }
+	// Errors go back to main, which prints them once with a short hint; only
+	// -h prints the full usage.
+	fs.SetOutput(io.Discard)
+	fs.Usage = func() {}
 	q := fs.String("q", "", "initial filter")
 	maxLines := fs.Int("max-lines", 5_000_000, "max lines kept in memory")
 	follow := fs.Bool("f", false, "follow files")
@@ -82,9 +102,10 @@ func run(args []string) error {
 	for len(rest) > 0 {
 		if err := fs.Parse(rest); err != nil {
 			if err == flag.ErrHelp {
+				fmt.Fprint(os.Stderr, usage)
 				return nil
 			}
-			return err
+			return fmt.Errorf("%w (see datatui -h)", err)
 		}
 		rest = fs.Args()
 		if len(rest) > 0 {
@@ -93,7 +114,7 @@ func run(args []string) error {
 		}
 	}
 	if *showVersion {
-		fmt.Println("datatui", version)
+		fmt.Println("datatui", resolveVersion(version, debug.ReadBuildInfo))
 		return nil
 	}
 
@@ -101,7 +122,7 @@ func run(args []string) error {
 	var srcs []source.Source
 	switch sub {
 	case "k8s", "kube":
-		k := &source.K8s{Context: *kctx, Namespace: *ns, AllNS: *allNS, Selector: *sel, Container: *container, Since: *since, Tail: *tail}
+		k := &source.K8s{Context: *kctx, Namespace: *ns, AllNS: *allNS, Selector: *sel, Container: *container, Since: k8sSince(*since), Tail: *tail}
 		if *podRe != "" {
 			re, err := regexp.Compile(*podRe)
 			if err != nil {
@@ -125,7 +146,7 @@ func run(args []string) error {
 			opts.Picker = &ui.Picker{Kind: "k8s", K8s: k}
 		}
 	case "docker":
-		d := &source.Docker{Containers: pos, Since: since.String()}
+		d := &source.Docker{Containers: pos, Since: dockerSince(*since), Tail: *tail}
 		if len(pos) > 0 {
 			srcs = append(srcs, d)
 			opts.Title = "docker › " + strings.Join(pos, ", ")
@@ -170,11 +191,45 @@ func run(args []string) error {
 	pipe := ingest.New(st, miner)
 	m := ui.New(ctx, st, miner, pipe, opts)
 	p := tea.NewProgram(m)
+	// Bubble Tea handles SIGINT and SIGTERM. Quit the same way on SIGHUP
+	// (kill -HUP, tmux kill-pane) and SIGQUIT so the terminal is restored
+	// instead of the runtime killing the process mid alt-screen.
+	sigs := make(chan os.Signal, 1)
+	signal.Notify(sigs, syscall.SIGHUP, syscall.SIGQUIT)
+	go func() {
+		for {
+			select {
+			case <-sigs:
+				p.Quit()
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
 	_, err := p.Run()
+	signal.Stop(sigs)
 	// Stop the sources, then let the pipeline drain and its loop exit.
 	cancel()
 	pipe.Close()
 	return friendlyErr(err)
+}
+
+// dockerSince turns --since into docker's spelling. docker reads "0s" as
+// "from now"; its word for the whole history is "0".
+func dockerSince(d time.Duration) string {
+	if d <= 0 {
+		return "0"
+	}
+	return d.String()
+}
+
+// k8sSince maps --since 0 to source.K8s's "all history" (negative), matching
+// docker; a zero K8s.Since means the 10m default.
+func k8sSince(d time.Duration) time.Duration {
+	if d <= 0 {
+		return -1
+	}
+	return d
 }
 
 // fileTitle names the opened files by their base name: the header has little
