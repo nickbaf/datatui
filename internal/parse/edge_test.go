@@ -189,6 +189,7 @@ func TestNestedKeysStable(t *testing.T) {
 }
 
 func TestPrefixedJSON(t *testing.T) {
+	utcLocal(t) // zoneless layouts are read in time.Local
 	cases := []struct {
 		line  string
 		time  string // RFC3339Nano in UTC, "" = no time
@@ -360,6 +361,7 @@ func TestEpochPrecision(t *testing.T) {
 }
 
 func TestTimeLayouts(t *testing.T) {
+	utcLocal(t) // zoneless layouts are read in time.Local
 	utc := func(s string) time.Time {
 		tm, err := time.Parse(time.RFC3339Nano, s)
 		if err != nil {
@@ -416,6 +418,7 @@ func TestTimeLayouts(t *testing.T) {
 }
 
 func TestPlainTimestamps(t *testing.T) {
+	utcLocal(t) // zoneless layouts are read in time.Local
 	cases := []struct {
 		line string
 		want string // UTC RFC3339Nano, "" = none
@@ -454,6 +457,7 @@ func TestPlainTimestamps(t *testing.T) {
 }
 
 func TestTimeKeys(t *testing.T) {
+	utcLocal(t) // zoneless layouts are read in time.Local
 	for _, line := range []string{
 		`{"time":"2024-05-01T10:00:00Z"}`,
 		`{"ts":1714557600}`,
@@ -587,5 +591,34 @@ func TestAllocs(t *testing.T) {
 	}
 	if n := testing.AllocsPerRun(200, func() { Parse("2024-05-01 10:00:00.123 [ERROR] something broke", "", now) }); n > 1 {
 		t.Errorf("Parse plain allocates %v", n)
+	}
+}
+
+// utcLocal sets time.Local to UTC for the test, so expectations for zoneless
+// timestamps (read in local time) do not depend on the machine's zone.
+func utcLocal(t *testing.T) {
+	old := time.Local
+	time.Local = time.UTC
+	t.Cleanup(func() { time.Local = old })
+}
+
+// Zoneless timestamps are read as local wall-clock time, the same way the
+// table shows them and time filters are read.
+func TestZonelessIsLocal(t *testing.T) {
+	loc, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Skip(err)
+	}
+	old := time.Local
+	time.Local = loc
+	t.Cleanup(func() { time.Local = old })
+	for _, s := range []string{"2024-05-01 10:00:00", "2024/05/01 10:00:00", "2024-05-01T10:00:00", "Wed May  1 10:00:00 2024"} {
+		got, ok := parseTime(s)
+		if want := time.Date(2024, 5, 1, 10, 0, 0, 0, loc); !ok || !got.Equal(want) {
+			t.Errorf("parseTime(%q) = %v %v, want %v", s, got, ok, want)
+		}
+	}
+	if got, _ := parseTime("2024-05-01 10:00:00Z"); !got.Equal(time.Date(2024, 5, 1, 10, 0, 0, 0, time.UTC)) {
+		t.Errorf("zoned time read in local: %v", got)
 	}
 }

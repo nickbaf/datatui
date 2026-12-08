@@ -151,8 +151,12 @@ func checkEntry(t *testing.T, line string, e *Entry) {
 			t.Fatalf("Get(%q) = %q,%v; Fields has %q (%q)", f.Key, v, ok, f.Value, line)
 		}
 	}
-	if v, ok := e.Get("msg"); !ok || v != e.Msg {
+	// Get(msg) reports the message only when the line has one (has:msg).
+	if v, ok := e.Get("msg"); ok != (e.Msg != "" || e.mk >= 0) || (ok && v != e.Msg) {
 		t.Fatalf("Get(msg) = %q,%v; Msg = %q", v, ok, e.Msg)
+	}
+	if _, ok := e.Get("time"); ok != e.HasTime {
+		t.Fatalf("Get(time) ok=%v; HasTime = %v (%q)", ok, e.HasTime, line)
 	}
 	if e.Level != LevelNone {
 		if v, _ := e.Get("level"); v != e.Level.Name() {

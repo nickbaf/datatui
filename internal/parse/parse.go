@@ -196,7 +196,9 @@ func (e *Entry) NumFields() int {
 // Get returns a field by key. If a key occurs more than once the first one
 // wins. A few names are special and win over a field of the same name when
 // the entry has that value: level/lvl (the parsed level), msg/message (the
-// message), source/src (where the line came from) and time (the entry time).
+// message), source/src (where the line came from) and time (the time read
+// from the line; arrival time does not count, so has:time finds lines
+// without a timestamp).
 func (e *Entry) Get(key string) (string, bool) {
 	switch key {
 	case "level", "lvl":
@@ -204,13 +206,18 @@ func (e *Entry) Get(key string) (string, bool) {
 			return e.Level.Name(), true
 		}
 	case "msg", "message":
-		return e.Msg, true
+		// mk >= 0: the line has a message field, even if it is empty.
+		if e.Msg != "" || e.mk >= 0 {
+			return e.Msg, true
+		}
 	case "source", "src":
 		if e.Source != "" {
 			return e.Source, true
 		}
 	case "time":
-		return e.Time.Format(time.RFC3339Nano), true
+		if e.HasTime {
+			return e.Time.Format(time.RFC3339Nano), true
+		}
 	}
 	switch e.Format {
 	case FormatJSON:
@@ -464,12 +471,14 @@ type timeLayout struct {
 	lastZone byte // 'A': last word is a zone name, '+': a numeric offset
 	zone     int8 // 1: the last word has a zone after the time, -1: none
 	noColon  bool // date only
+	local    bool // no zone in the layout: read in time.Local
 }
 
 func newLayout(l string) timeLayout {
 	words := strings.Fields(l)
 	last := words[len(words)-1]
 	tl := timeLayout{layout: l, words: len(words), alpha: l[0] >= 'A' && l[0] <= 'Z', noColon: !strings.Contains(l, ":")}
+	tl.local = !strings.Contains(l, "MST") && !strings.Contains(l, "-0700") && !strings.Contains(l, "Z07")
 	switch {
 	case last == "MST":
 		tl.lastZone = 'A'
@@ -527,7 +536,9 @@ func (l *timeLayout) fits(s string) bool {
 }
 
 // timeLayouts are tried longest first, so "2024-05-01 10:00:00" is not read
-// as just a date. Layouts without a zone are read as UTC. Fractional seconds
+// as just a date. Layouts without a zone are read in local time, the same
+// way the table shows times and time filters are read, so a time copied from
+// a line filters that line and the time column matches the text. Fractional seconds
 // are accepted after the seconds field by every layout.
 var timeLayouts = func() []timeLayout {
 	ls := []string{
@@ -605,7 +616,13 @@ func tryLayout(s string, l *timeLayout) (time.Time, bool) {
 	if strings.IndexAny(s, "0123456789") < 0 || !l.fits(s) {
 		return time.Time{}, false
 	}
-	t, err := time.Parse(l.layout, s)
+	var t time.Time
+	var err error
+	if l.local {
+		t, err = time.ParseInLocation(l.layout, s, time.Local)
+	} else {
+		t, err = time.Parse(l.layout, s)
+	}
 	if err != nil {
 		return time.Time{}, false
 	}
