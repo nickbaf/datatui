@@ -6,24 +6,6 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Added
-- Favorites: save the sources you have open (pods, containers, files or a
-  command) and the current filter under a name with *Save as favorite…* in
-  the command palette, then open them again with `datatui @name`. *Manage
-  favorites…* renames and deletes them. `datatui fav list | add | rm` does the
-  same from scripts. Favorites are kept in `config.json`.
-- A start screen when datatui is run with nothing to open: your favorites,
-  then Kubernetes…, Docker… and Open file… (with tab completion). Keyboard
-  and mouse, search with `/`, delete with a confirmation.
-- `datatui cmd '...'` reads the output of any command (`kubectl logs -f`,
-  `stern`, `journalctl -f`, a pipeline). stdout and stderr become rows, a
-  failure is reported with its exit status, and the command and its children
-  are stopped when datatui quits.
-
-### Changed
-- `datatui` with no arguments in a terminal opens the start screen instead of
-  printing the usage (`datatui -h` still prints it).
-
 ## [1.0.0] - YYYY-MM-DD
 
 First public release.
@@ -58,6 +40,34 @@ First public release.
 - Filters are shown as chips you can flip or remove with the mouse; typing
   filters live, with Tab completion of field names and values.
 - `-q` starts datatui with a filter already applied.
+
+### Favorites and start screen
+- Favorites: save the sources you have open (pods, containers, files or a
+  command) and the current filter under a name with *Save as favorite…* in
+  the command palette, then open them again with `datatui @name`. *Manage
+  favorites…* renames and deletes them. `datatui fav list | add | rm` does the
+  same from scripts. Favorites are kept in `config.json`.
+- A start screen when datatui is run with nothing to open: your favorites,
+  then Kubernetes…, Docker… and Open file… (with tab completion). Keyboard
+  and mouse, search with `/`, delete with a confirmation.
+- `datatui cmd '...'` reads the output of any command (`kubectl logs -f`,
+  `stern`, `journalctl -f`, a pipeline). stdout and stderr become rows, a
+  failure is reported with its exit status, and the command and its children
+  are stopped when datatui quits.
+
+### Field roles
+- Right-click any field and choose *Use as level / time / message* when
+  automatic detection picks the wrong one. Lines already loaded are re-read in
+  the background, and the choice is remembered in `config.json`. The sidebar
+  suggests likely candidates, *Reset field roles to automatic* undoes it, and
+  `--level-field`, `--time-field` and `--msg-field` set them for one run.
+
+### Look and feel
+- A short logo splash on start (`--no-splash` or `DATATUI_NO_SPLASH=1` turns
+  it off).
+- In terminals that can show images (Ghostty, kitty), the logo sits faded in
+  the sidebar's bottom-left corner when there is room (`DATATUI_NO_LOGO=1`
+  turns it off).
 
 ### Performance
 - Lazy, zero-copy field parsing, parallel ingest and a chunked in-memory store:
