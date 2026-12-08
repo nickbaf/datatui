@@ -1,33 +1,42 @@
 package parse
 
 import (
-	"strconv"
+	"unicode/utf16"
 	"unicode/utf8"
 	"unsafe"
 )
 
+// maxDepth is how deep nested objects are flattened. Anything deeper is
+// reported as the raw JSON text of the object at that depth, which keeps the
+// recursion (and the dotted keys) bounded on hostile input.
+const maxDepth = 64
+
 // walkJSON visits every leaf of a JSON object without allocating for the
 // common case. Nested objects are flattened to dotted keys. Arrays are
 // returned as their raw JSON text. fn gets the key, the value and whether
-// the value is a string that still contains escape sequences. The key passed
-// for nested fields lives in a scratch buffer and is only valid during fn.
-// It returns false if the text is not a well-formed object.
+// the value is a string that still needs decoding with unescape (it has
+// escape sequences or invalid UTF-8). The key passed for nested fields lives
+// in a scratch buffer and is only valid during fn.
+// It returns false if the text is not a single well-formed object (trailing
+// whitespace is allowed), unless fn stopped the walk early.
 func walkJSON(s string, fn func(key, val string, escaped bool) bool) bool {
-	var buf [128]byte
-	w := jwalker{s: s, fn: fn, kb: buf[:0]}
+	w := jwalker{s: s, fn: fn}
 	w.ws()
 	if w.i >= len(w.s) || w.s[w.i] != '{' {
 		return false
 	}
-	ok := w.object(0)
-	return ok || w.stopped
+	if !w.object(0, 1) {
+		return w.stopped
+	}
+	w.ws()
+	return w.i == len(w.s)
 }
 
 type jwalker struct {
 	s       string
 	i       int
 	fn      func(key, val string, escaped bool) bool
-	kb      []byte
+	kb      []byte // dotted key of the current nested object
 	stopped bool
 	// lookup mode (fn == nil): find one key without allocating.
 	target   string
@@ -36,27 +45,33 @@ type jwalker struct {
 	ok       bool
 }
 
-// findJSON returns the value of one (possibly dotted) key.
+// findJSON returns the value of one (possibly dotted) key: the value, whether
+// it needs unescape, and whether it was found. The first occurrence wins.
 func findJSON(s, key string) (string, bool, bool) {
-	var buf [128]byte
-	w := jwalker{s: s, kb: buf[:0], target: key}
+	w := jwalker{s: s, target: key}
 	w.ws()
 	if w.i >= len(w.s) || w.s[w.i] != '{' {
 		return "", false, false
 	}
-	w.object(0)
+	w.object(0, 1)
 	return w.found, w.foundEsc, w.ok
 }
 
 func (w *jwalker) call(key, val string, esc bool) bool {
+	var ok bool
 	if w.fn == nil {
+		ok = true
 		if key == w.target {
 			w.found, w.foundEsc, w.ok = val, esc, true
-			return false
+			ok = false
 		}
-		return true
+	} else {
+		ok = w.fn(key, val, esc)
 	}
-	return w.fn(key, val, esc)
+	if !ok {
+		w.stopped = true
+	}
+	return ok
 }
 
 func (w *jwalker) ws() {
@@ -71,26 +86,34 @@ func (w *jwalker) ws() {
 }
 
 // str parses a string starting at the opening quote and returns its contents
-// (without quotes) and whether it contains escapes.
+// (without quotes) and whether it needs unescape: it contains escapes or
+// bytes that are not valid UTF-8.
 func (w *jwalker) str() (string, bool, bool) {
 	if w.i >= len(w.s) || w.s[w.i] != '"' {
 		return "", false, false
 	}
 	start := w.i + 1
-	esc := false
+	esc, high := false, false
 	for j := start; j < len(w.s); j++ {
-		switch w.s[j] {
-		case '\\':
+		switch c := w.s[j]; {
+		case c == '\\':
 			esc = true
 			j++
-		case '"':
+		case c == '"':
 			w.i = j + 1
-			return w.s[start:j], esc, true
+			v := w.s[start:j]
+			if high && !esc && !utf8.ValidString(v) {
+				esc = true
+			}
+			return v, esc, true
+		case c >= utf8.RuneSelf:
+			high = true
 		}
 	}
 	return "", false, false
 }
 
+// skipValue skips any value and returns its raw text.
 func (w *jwalker) skipValue() (string, bool) {
 	start := w.i
 	if w.i >= len(w.s) {
@@ -137,16 +160,17 @@ func (w *jwalker) skipValue() (string, bool) {
 	return w.s[start:w.i], true
 }
 
-func (w *jwalker) object(prefixLen int) bool {
+// object walks the object at w.i. prefixLen is the length of the dotted key
+// in w.kb that names it; depth is its nesting level (1 for the top level).
+// Keys of nested objects are always joined with a dot, even when empty.
+func (w *jwalker) object(prefixLen, depth int) bool {
 	w.i++ // {
 	w.ws()
 	if w.i < len(w.s) && w.s[w.i] == '}' {
 		w.i++
-		if prefixLen > 0 {
+		if depth > 1 {
 			// Empty nested object: report it so it is not lost.
-			if !w.emit(prefixLen, "{}", false) {
-				return false
-			}
+			return w.emit(prefixLen, "{}", false)
 		}
 		return true
 	}
@@ -168,24 +192,24 @@ func (w *jwalker) object(prefixLen int) bool {
 		if w.i >= len(w.s) {
 			return false
 		}
-		// Build the full key in the scratch buffer.
-		w.kb = w.kb[:prefixLen]
-		if prefixLen > 0 {
-			w.kb = append(w.kb, '.')
-		}
-		w.kb = append(w.kb, k...)
-		kl := len(w.kb)
-		switch w.s[w.i] {
-		case '{':
-			if !w.object(kl) {
+		switch c := w.s[w.i]; {
+		case c == '{' && depth < maxDepth:
+			// Build the full key in the scratch buffer. It is only
+			// allocated for lines that have nested objects.
+			w.kb = w.kb[:prefixLen]
+			if depth > 1 {
+				w.kb = append(w.kb, '.')
+			}
+			w.kb = append(w.kb, k...)
+			if !w.object(len(w.kb), depth+1) {
 				return false
 			}
-		case '"':
+		case c == '"':
 			v, esc, ok := w.str()
 			if !ok {
 				return false
 			}
-			if !w.emitKey(prefixLen, k, kl, v, esc) {
+			if !w.leaf(prefixLen, depth, k, v, esc) {
 				return false
 			}
 		default:
@@ -193,7 +217,7 @@ func (w *jwalker) object(prefixLen int) bool {
 			if !ok {
 				return false
 			}
-			if !w.emitKey(prefixLen, k, kl, v, false) {
+			if !w.leaf(prefixLen, depth, k, v, false) {
 				return false
 			}
 		}
@@ -213,42 +237,48 @@ func (w *jwalker) object(prefixLen int) bool {
 	}
 }
 
-func (w *jwalker) emitKey(prefixLen int, k string, kl int, v string, esc bool) bool {
-	if prefixLen == 0 {
+// leaf reports key k (inside the object named by w.kb[:prefixLen]) = v.
+func (w *jwalker) leaf(prefixLen, depth int, k, v string, esc bool) bool {
+	if depth == 1 {
 		// Top-level key: pass the substring of the input (no copy).
-		if !w.call(k, v, esc) {
-			w.stopped = true
-			return false
-		}
-		return true
+		return w.call(k, v, esc)
 	}
-	return w.emit(kl, v, esc)
+	w.kb = append(append(w.kb[:prefixLen], '.'), k...)
+	return w.emit(len(w.kb), v, esc)
 }
 
 func (w *jwalker) emit(kl int, v string, esc bool) bool {
-	key := unsafe.String(unsafe.SliceData(w.kb), kl)
-	if !w.call(key, v, esc) {
-		w.stopped = true
-		return false
-	}
-	return true
+	return w.call(unsafe.String(unsafe.SliceData(w.kb), kl), v, esc)
 }
 
-// unescape decodes a JSON string body (without quotes).
+// unescape decodes a JSON string body (without quotes). For valid JSON it
+// returns exactly what encoding/json would: escapes are decoded, UTF-16
+// surrogate pairs are joined, and lone surrogates and invalid UTF-8 bytes
+// become U+FFFD. It also understands the extra escapes Go's %q produces
+// (\a \v \xHH \UHHHHHHHH \ooo), which logfmt writers use. Unknown escapes
+// keep the escaped character. The result is always valid UTF-8.
 func unescape(s string) string {
-	if u, err := strconv.Unquote(`"` + s + `"`); err == nil {
-		return u
-	}
-	// Fallback for escapes strconv does not know (\/).
 	b := make([]byte, 0, len(s))
-	for i := 0; i < len(s); i++ {
+	for i := 0; i < len(s); {
 		c := s[i]
-		if c != '\\' || i+1 >= len(s) {
-			b = append(b, c)
+		if c >= utf8.RuneSelf {
+			r, size := utf8.DecodeRuneInString(s[i:])
+			if r == utf8.RuneError && size == 1 {
+				b = utf8.AppendRune(b, utf8.RuneError)
+			} else {
+				b = append(b, s[i:i+size]...)
+			}
+			i += size
 			continue
 		}
-		i++
-		switch s[i] {
+		if c != '\\' || i+1 >= len(s) {
+			b = append(b, c)
+			i++
+			continue
+		}
+		e := s[i+1]
+		i += 2
+		switch e {
 		case 'n':
 			b = append(b, '\n')
 		case 't':
@@ -259,24 +289,94 @@ func unescape(s string) string {
 			b = append(b, '\b')
 		case 'f':
 			b = append(b, '\f')
+		case 'a':
+			b = append(b, '\a')
+		case 'v':
+			b = append(b, '\v')
 		case 'u':
-			if i+4 < len(s) {
-				if n, err := strconv.ParseUint(s[i+1:i+5], 16, 32); err == nil {
-					b = utf8.AppendRune(b, rune(n))
-					i += 4
-					continue
-				}
+			r, ok := hexRune(s, i, 4)
+			if !ok {
+				b = append(b, 'u')
+				continue
 			}
-			b = append(b, 'u')
+			i += 4
+			if utf16.IsSurrogate(r) {
+				// Join a surrogate pair; anything else is U+FFFD.
+				if i+1 < len(s) && s[i] == '\\' && s[i+1] == 'u' {
+					if r2, ok := hexRune(s, i+2, 4); ok {
+						if d := utf16.DecodeRune(r, r2); d != utf8.RuneError {
+							b = utf8.AppendRune(b, d)
+							i += 6
+							continue
+						}
+					}
+				}
+				r = utf8.RuneError
+			}
+			b = utf8.AppendRune(b, r)
+		case 'U':
+			r, ok := hexRune(s, i, 8)
+			if !ok {
+				b = append(b, 'U')
+				continue
+			}
+			i += 8
+			b = utf8.AppendRune(b, r) // invalid runes become U+FFFD
+		case 'x':
+			r, ok := hexRune(s, i, 2)
+			if !ok {
+				b = append(b, 'x')
+				continue
+			}
+			i += 2
+			b = utf8.AppendRune(b, r)
+		case '0', '1', '2', '3':
+			if i+1 < len(s) && isOctal(s[i]) && isOctal(s[i+1]) {
+				b = utf8.AppendRune(b, rune(e-'0')<<6|rune(s[i]-'0')<<3|rune(s[i+1]-'0'))
+				i += 2
+				continue
+			}
+			b = append(b, e)
 		default:
-			b = append(b, s[i])
+			// \" \\ \/ and anything unknown: keep the character. A
+			// non-ASCII character is decoded on the next round.
+			if e >= utf8.RuneSelf {
+				i--
+				continue
+			}
+			b = append(b, e)
 		}
 	}
 	return string(b)
 }
 
+func isOctal(c byte) bool { return c >= '0' && c <= '7' }
+
+// hexRune reads n hex digits at s[i:].
+func hexRune(s string, i, n int) (rune, bool) {
+	if i+n > len(s) {
+		return 0, false
+	}
+	var r rune
+	for _, c := range []byte(s[i : i+n]) {
+		switch {
+		case c >= '0' && c <= '9':
+			c -= '0'
+		case c >= 'a' && c <= 'f':
+			c -= 'a' - 10
+		case c >= 'A' && c <= 'F':
+			c -= 'A' - 10
+		default:
+			return 0, false
+		}
+		r = r<<4 | rune(c)
+	}
+	return r, true
+}
+
 // walkLogfmt visits key=value pairs. It returns false if the line does not
-// look like logfmt (fewer than two pairs or garbage between them).
+// look like logfmt (fewer than two pairs or garbage between them). If fn
+// stops the walk early it returns true.
 func walkLogfmt(s string, fn func(key, val string, escaped bool) bool) bool {
 	pairs := 0
 	i, n := 0, len(s)
@@ -300,10 +400,14 @@ func walkLogfmt(s string, fn func(key, val string, escaped bool) bool) bool {
 		esc := false
 		if i < n && s[i] == '"' {
 			j := i + 1
+			high := false
 			for j < n && s[j] != '"' {
-				if s[j] == '\\' {
+				switch {
+				case s[j] == '\\':
 					esc = true
 					j++
+				case s[j] >= utf8.RuneSelf:
+					high = true
 				}
 				j++
 			}
@@ -311,7 +415,13 @@ func walkLogfmt(s string, fn func(key, val string, escaped bool) bool) bool {
 				return false
 			}
 			val = s[i+1 : j]
+			if high && !esc && !utf8.ValidString(val) {
+				esc = true // quoted values are always decoded to valid UTF-8
+			}
 			i = j + 1
+			if i < n && s[i] != ' ' {
+				return false // garbage right after the closing quote
+			}
 		} else {
 			vs := i
 			for i < n && s[i] != ' ' {
