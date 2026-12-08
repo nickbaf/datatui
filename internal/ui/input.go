@@ -54,6 +54,12 @@ const (
 	zDetailSplit
 	zSidebarHint
 	zSidebarHintClose
+	zLaunchItem
+	zLaunchFilter
+	zFileCand
+	zFileFollow
+	zPromptBox
+	zPromptOK
 )
 
 func (m *Model) hit(x, y int) *zone {
@@ -76,6 +82,12 @@ func (m *Model) onKey(k tea.KeyPressMsg) tea.Cmd {
 	if key == "ctrl+c" {
 		m.quitting = true
 		return tea.Quit
+	}
+	if m.prompt != nil {
+		return m.promptKey(k)
+	}
+	if m.mode == modeLauncher && m.launcher != nil {
+		return m.launcherKey(k)
 	}
 	if m.mode == modePicker && m.opts.Picker != nil {
 		return m.opts.Picker.key(m, k)
@@ -627,6 +639,13 @@ func (m *Model) acceptSuggest() {
 // ---------- mouse ----------
 
 func (m *Model) onWheel(ms tea.Mouse) tea.Cmd {
+	if m.prompt != nil {
+		return nil
+	}
+	if m.mode == modeLauncher && m.launcher != nil {
+		m.launcherWheel(ms.Button == tea.MouseWheelDown)
+		return nil
+	}
 	if m.mode == modePicker && m.opts.Picker != nil {
 		m.opts.Picker.wheel(ms.Button == tea.MouseWheelDown)
 		return nil
@@ -803,6 +822,12 @@ func (m *Model) jumpToTime(t time.Time) tea.Cmd {
 }
 
 func (m *Model) onClick(ms tea.Mouse) tea.Cmd {
+	if m.prompt != nil {
+		return m.promptClick(ms)
+	}
+	if m.mode == modeLauncher && m.launcher != nil {
+		return m.launcherClick(ms)
+	}
 	if m.mode == modePicker && m.opts.Picker != nil {
 		return m.opts.Picker.click(m, ms)
 	}

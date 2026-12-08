@@ -193,8 +193,8 @@ func checkView(t *testing.T, m *Model, ctx string) {
 	// Without overlays every line must fill the width exactly, so columns and
 	// borders line up (the compositor trims trailing blanks, the picker pads
 	// with empty lines; both are fine for the terminal).
-	overlay := m.menu != nil || m.palette != nil || m.help || (m.focus == focusFilter && len(m.suggest) > 0)
-	exact := !overlay && m.mode != modePicker
+	overlay := m.menu != nil || m.palette != nil || m.help || m.prompt != nil || (m.focus == focusFilter && len(m.suggest) > 0)
+	exact := !overlay && m.mode != modePicker && m.mode != modeLauncher
 	for i, l := range lines {
 		if w := ansi.StringWidth(l); w > m.w || (w != m.w && exact) {
 			t.Fatalf("%s: line %d width %d > %d: %q", ctx, i, w, m.w, ansi.Strip(l))

@@ -13,6 +13,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/nickbaf/datatui/internal/config"
 	"github.com/nickbaf/datatui/internal/ingest"
 	"github.com/nickbaf/datatui/internal/parse"
 	"github.com/nickbaf/datatui/internal/patterns"
@@ -36,6 +37,7 @@ const (
 	modeLogs mode = iota
 	modePatterns
 	modePicker
+	modeLauncher
 )
 
 // Options configure the UI.
@@ -61,6 +63,11 @@ type Options struct {
 	// with kitty graphics. Only set it when LogoSupported says the terminal
 	// can show it, and run the program with tea.WithFilter(LogoFilter).
 	Logo bool
+	// Launcher starts on the start screen: favorites, then Kubernetes,
+	// Docker or a file (datatui run with nothing to open).
+	Launcher bool
+	// Favorites are the saved favorites (see config.Favorite).
+	Favorites []config.Favorite
 }
 
 // Model is the root Bubble Tea model.
@@ -178,6 +185,13 @@ type Model struct {
 	logoWant, logoPlaced         logoSize
 	logoSent, logoBusy, logoGone bool
 	logoFirst                    time.Time // when a frame first wanted the logo
+
+	// favorites (see favorites.go and launcher.go)
+	launcher *launcher         // the start screen, while it is shown
+	prompt   *prompt           // modal question or text input
+	started  []source.Source   // every source this session started
+	favs     []config.Favorite // saved favorites
+	favName  string            // the favorite this session was opened from
 }
 
 type patRow struct {
@@ -238,8 +252,12 @@ func New(ctx context.Context, st *store.Store, miner *patterns.Miner, pipe *inge
 		m.splash = &splashState{}
 		m.pendingWarn = opts.Warning // shown again once the splash is over
 	}
+	m.favs = opts.Favorites
 	if opts.Picker != nil {
 		m.mode = modePicker
+	} else if opts.Launcher {
+		m.mode = modeLauncher
+		m.launcher = newLauncher(opts.Warning)
 	}
 	return m
 }
@@ -260,6 +278,7 @@ func (m *Model) Init() tea.Cmd {
 }
 
 func (m *Model) startSources(srcs ...source.Source) {
+	m.started = append(m.started, srcs...)
 	if m.startHook != nil {
 		m.startHook(srcs...)
 		return
@@ -776,7 +795,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // fixFocus moves focus back to the table when the focused pane is no longer
 // on screen (hidden, too narrow, or not shown in the current mode).
 func (m *Model) fixFocus() {
-	if m.mode == modePicker {
+	if m.mode == modePicker || m.mode == modeLauncher {
 		return
 	}
 	l := m.layout()
@@ -845,12 +864,32 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.flash("could not save field roles: "+msg.err.Error(), true)
 		}
 		return m, nil
+	case favoritesMsg:
+		m.onFavorites(msg)
+		return m, nil
 	case pickerMsg:
 		if m.opts.Picker != nil {
 			return m, m.opts.Picker.update(m, msg)
 		}
 		return m, nil
 	case tea.PasteMsg:
+		txt := sanitize(msg.Content)
+		switch {
+		case m.prompt != nil:
+			if m.prompt.input {
+				m.prompt.in.insert(txt)
+			}
+			return m, nil
+		case m.mode == modeLauncher && m.launcher != nil:
+			if m.launcher.open != nil {
+				m.launcher.open.in.insert(txt)
+			} else {
+				m.launcher.filtering = true
+				m.launcher.filter.insert(txt)
+				m.launcher.clamp(m)
+			}
+			return m, nil
+		}
 		if m.focus == focusFilter {
 			m.filter.insert(sanitize(msg.Content))
 			m.debounce = 5

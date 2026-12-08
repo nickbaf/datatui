@@ -19,6 +19,7 @@ type Docker struct {
 	Containers []string // names or ids; empty = all running
 	Since      string   // docker logs --since value, e.g. "10m"; "0" = all history ("" = 10m)
 	Tail       int64    // lines per container to start with (<= 0 = all within Since)
+	Bin        string   // docker CLI to run ("" = docker on PATH)
 }
 
 func (d *Docker) Name() string { return "docker" }
@@ -36,7 +37,11 @@ var dockerBin = "docker"
 
 // DockerContainers lists running containers.
 func DockerContainers(ctx context.Context) ([]ContainerInfo, error) {
-	out, err := exec.CommandContext(ctx, dockerBin, "ps", "--format", "{{json .}}").Output()
+	return listContainers(ctx, dockerBin)
+}
+
+func listContainers(ctx context.Context, bin string) ([]ContainerInfo, error) {
+	out, err := exec.CommandContext(ctx, bin, "ps", "--format", "{{json .}}").Output()
 	if err != nil {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
@@ -58,9 +63,13 @@ func DockerContainers(ctx context.Context) ([]ContainerInfo, error) {
 }
 
 func (d *Docker) Run(ctx context.Context, sink Sink) error {
+	bin := d.Bin
+	if bin == "" {
+		bin = dockerBin
+	}
 	names := d.Containers
 	if len(names) == 0 {
-		cs, err := DockerContainers(ctx)
+		cs, err := listContainers(ctx, bin)
 		if err != nil {
 			sink.Event(Event{Source: "docker", Text: err.Error(), Err: true})
 			return err
@@ -86,7 +95,7 @@ func (d *Docker) Run(ctx context.Context, sink Sink) error {
 			if d.Tail > 0 {
 				args = append(args, "--tail", strconv.FormatInt(d.Tail, 10))
 			}
-			cmd := exec.CommandContext(ctx, dockerBin, append(args, name)...)
+			cmd := exec.CommandContext(ctx, bin, append(args, name)...)
 			// Don't let a child that keeps the pipe open hang Wait forever.
 			cmd.WaitDelay = 2 * time.Second
 			pr, pw := io.Pipe()

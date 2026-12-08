@@ -27,6 +27,7 @@ kubectl logs -f deploy/api | datatui     # anything you can pipe
 datatui app.log other.jsonl              # one or more files (-f keeps following)
 datatui k8s                              # pick context, namespace and pods
 datatui docker                           # pick local containers
+datatui                                  # start screen: your favorites, k8s, docker or a file
 ```
 
 That is the whole setup. No config file, no index, no server. JSON and logfmt
@@ -130,6 +131,71 @@ About 2 million lines load in roughly 2 seconds and filter in under a quarter
 of a second. Fields are read lazily and without copying, parsing runs in
 parallel, and `--max-lines` caps memory (default 5,000,000 lines).
 
+### Favorites
+
+Save what you are looking at and come back to it in one step. Open any
+logs, press `ctrl+p` and pick **Save as favorite…**: the sources (pods,
+containers, files or a command) and the current filter are saved under a
+name you choose. Next time, run `datatui` with no arguments and pick it from
+the start screen, or open it directly with `datatui @name`.
+
+```sh
+datatui @api                       # open the favorite "api"
+datatui @api -q 'level>=warn'      # same sources, a different filter
+datatui fav list                   # what is saved
+datatui fav add api -- k8s --context prod -n payments -l app=api
+datatui fav add web -- docker web db
+datatui fav add app -- -f /var/log/app.log
+datatui fav add tail -- cmd 'kubectl logs -f deploy/api -n prod'
+datatui fav rm web
+```
+
+`fav add NAME -- ARGS` takes the same arguments you would give datatui
+(`--force` replaces a favorite that already has the name). A Kubernetes
+favorite without `-l`, `--pod` or pod names follows every pod in the
+namespace; a Docker favorite without names follows every running container.
+
+**A command as a source.** `datatui cmd '...'` runs a command and reads its
+output, so anything that prints logs can be a favorite: `kubectl logs -f`,
+`stern`, `journalctl -f`, `ssh host tail -F ...` or your own pipeline. One
+argument is a shell command line (`sh -c`, `cmd /c` on Windows); several are
+a program and its arguments. Both stdout and stderr become rows, a failing
+command shows its exit status and last error line, and the command and
+everything it started are stopped when datatui quits. It gets no terminal of
+its own, so a command that asks for a password or a login will fail rather
+than wait; log in first.
+
+Logs piped into datatui cannot be saved (there is nothing to run again):
+save the command instead, as above.
+
+**The start screen** lists your favorites with a short description
+(`k8s · prod/payments · app=api`), then *Kubernetes…*, *Docker…* and *Open
+file…* (type a path; `tab` completes). Use `↑↓` or `j k` and `enter`, `/` to
+search, `d` to delete (it asks first), `r` to rename, `q` to quit, or the
+mouse: click to open, wheel to scroll, right-click for Open, Rename and
+Delete. *Manage favorites…* in the command palette renames and deletes them
+while logs are open.
+
+Favorites are kept in the same `config.json` as the field roles (see
+[below](#when-detection-gets-it-wrong)), one object per favorite with a
+`kind` of `k8s`, `docker`, `files` or `command`:
+
+```json
+{"favorites": [
+  {"name": "api", "kind": "k8s", "context": "prod", "namespace": "payments",
+   "selector": "app=api", "filter": "level>=warn"},
+  {"name": "web", "kind": "docker", "containers": ["web", "db"]},
+  {"name": "app", "kind": "files", "paths": ["/var/log/app.log"], "follow": true},
+  {"name": "tail", "kind": "command", "command": "kubectl logs -f deploy/api -n prod"}
+]}
+```
+
+Other keys: `allNamespaces`, `podRegex`, `pods`, `container`, `since`
+(`"1h"`, `"0"` for all history) and `tail` for `k8s` (`since` and `tail` also
+for `docker`), and `argv` (a list) instead of `command`. Names are unique
+(ignoring case). A favorite this version does not understand is skipped with
+a warning and left in the file untouched.
+
 ## Filter language
 
 | You type | It means |
@@ -154,15 +220,22 @@ All terms must match. Nested JSON is flattened: `error.type=Timeout`.
 
 `/` filter · `p` patterns · `f` follow/pause · `enter` detail pane · `tab` move
 focus · `e`/`E` next/previous error · `z` reset zoom · `C` clear filters · `y`
-copy line · `ctrl+s` save matches to a file · `ctrl+p` command palette · `?`
-help · `q` quit
+copy line · `ctrl+s` save matches to a file · `ctrl+p` command palette (also
+*Save as favorite…*) · `?` help · `q` quit
 
 ## Command line
 
 ```text
+datatui                          start screen (favorites, k8s, docker, a file)
 datatui [FILE...] [flags]        files and/or stdin
 datatui k8s [POD...] [flags]     Kubernetes
 datatui docker [CONTAINER...]    Docker
+datatui cmd [flags] COMMAND...   run a command and read its output
+datatui @NAME [flags]            open a favorite (-q replaces its filter)
+datatui fav list                 list favorites
+datatui fav add NAME [--force] -- ARGS
+                                 save ARGS (what you would pass datatui) as a favorite
+datatui fav rm NAME              delete a favorite
 
 -q FILTER         start with a filter, e.g. -q 'level>=warn -msg:health'
 -f                keep following files as they grow (survives rotation)

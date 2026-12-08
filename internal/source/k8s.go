@@ -31,6 +31,10 @@ type K8s struct {
 	Since     time.Duration  // how far back to start (0 = 10m, negative = all history)
 	Tail      int64          // lines per container to start with (-1 = all within Since, 0 = none)
 
+	// Client, when set, is used instead of a client built from kubeconfig
+	// (for embedding, and for tests with a fake clientset).
+	Client kubernetes.Interface
+
 	retry time.Duration // pause before re-opening an ended log stream (0 = 2s)
 }
 
@@ -150,6 +154,9 @@ func (k *K8s) wantPod(name string) bool {
 }
 
 func (k *K8s) Run(ctx context.Context, sink Sink) error {
+	if k.Client != nil {
+		return k.run(ctx, k.Client, "default", sink)
+	}
 	cs, defNS, err := clientFor(k.Context)
 	if err != nil {
 		sink.Event(Event{Source: "k8s", Text: err.Error(), Err: true})
