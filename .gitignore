@@ -4,3 +4,7 @@ datatui-*.log
 dist/
 coverage.out
 .claude/
+
+# macOS
+.DS_Store
+**/.DS_Store
