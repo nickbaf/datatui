@@ -12,15 +12,23 @@
 //	-msg:health           any term can be negated with a leading '-'
 //	has:trace_id          field exists
 //
-// All terms must match (AND).
+// All terms must match (AND). Text and key:value are case-insensitive
+// (Unicode-aware); key=value is exact. Regexes are case-insensitive unless
+// they contain an upper-case letter outside an escape like \W or \p{Lu}.
+// Half-typed input is forgiving: a lone "-" or "" matches everything and an
+// unterminated "phrase is treated as closed. Lines without a level never
+// satisfy level comparisons.
 package query
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/nickbaf/datatui/internal/parse"
 )
@@ -118,14 +126,33 @@ func tokenize(s string) []string {
 	return out
 }
 
+// unquote strips surrounding double quotes and resolves Go-style escapes.
+// Escapes that are not valid Go are kept literally (so "C:\path" works). A
+// value with an opening quote but no closing one (the user is still typing)
+// is treated as if it were closed.
 func unquote(s string) string {
-	if len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' {
+	if len(s) == 0 || s[0] != '"' {
+		return s
+	}
+	if len(s) >= 2 && s[len(s)-1] == '"' && !escapedAt(s, len(s)-1) {
 		if u, err := strconv.Unquote(s); err == nil {
 			return u
 		}
 		return s[1 : len(s)-1]
 	}
-	return s
+	if u, err := strconv.Unquote(s + `"`); err == nil {
+		return u
+	}
+	return s[1:]
+}
+
+// escapedAt reports whether s[i] is preceded by an odd number of backslashes.
+func escapedAt(s string, i int) bool {
+	n := 0
+	for j := i - 1; j >= 0 && s[j] == '\\'; j-- {
+		n++
+	}
+	return n%2 == 1
 }
 
 func isRegexLit(s string) bool { return len(s) >= 2 && s[0] == '/' && s[len(s)-1] == '/' }
@@ -133,10 +160,46 @@ func isRegexLit(s string) bool { return len(s) >= 2 && s[0] == '/' && s[len(s)-1
 func compileRe(s string) (*regexp.Regexp, error) {
 	body := s[1 : len(s)-1]
 	// Smart case: case-insensitive unless the pattern has upper-case letters.
-	if strings.ToLower(body) == body {
+	if !hasUpperLiteral(body) {
 		body = "(?i)" + body
 	}
 	return regexp.Compile(body)
+}
+
+// hasUpperLiteral reports whether a regex body contains an upper-case letter
+// that is not part of an escape such as \D, \S, \W, \B, \pL or \p{Lu}.
+func hasUpperLiteral(body string) bool {
+	for i := 0; i < len(body); i++ {
+		c := body[i]
+		if c == '\\' && i+1 < len(body) {
+			i++
+			switch body[i] {
+			case 'p', 'P', 'x':
+				if i+1 < len(body) && body[i+1] == '{' {
+					if end := strings.IndexByte(body[i:], '}'); end >= 0 {
+						i += end
+					}
+				} else if body[i] == 'x' {
+					i += 2 // \xHH
+				} else {
+					i++ // one-letter class like \pL
+				}
+			}
+			continue
+		}
+		if c < utf8.RuneSelf {
+			if c >= 'A' && c <= 'Z' {
+				return true
+			}
+			continue
+		}
+		r, n := utf8.DecodeRuneInString(body[i:])
+		if unicode.IsUpper(r) {
+			return true
+		}
+		i += n - 1
+	}
+	return false
 }
 
 func parseTerm(tok string) (Term, error) {
@@ -153,9 +216,17 @@ func parseTerm(tok string) (Term, error) {
 		t.Op, t.re = OpRegex, re
 		return t, nil
 	}
-	if tok[0] == '"' {
+	if tok == "-" || tok[0] == '"' {
+		// A lone "-" or an empty phrase is a term still being typed: it
+		// matches everything, negated or not.
 		t.Op = OpText
 		t.Values = []string{strings.ToLower(unquote(tok))}
+		if tok == "-" {
+			t.Values[0] = ""
+		}
+		if t.Values[0] == "" {
+			t.Neg = false
+		}
 		return t, nil
 	}
 	// Find the first operator outside of quotes.
@@ -300,11 +371,35 @@ func (q *Query) Match(e *parse.Entry) bool {
 	return true
 }
 
+// containsFold reports whether hay contains lowerNeedle ignoring case.
+// lowerNeedle must already be lower-cased with strings.ToLower.
 func containsFold(hay, lowerNeedle string) bool {
 	if lowerNeedle == "" {
 		return true
 	}
-	// Fast path for ASCII.
+	if asciiContainsFold(hay, lowerNeedle) {
+		return true
+	}
+	// Non-ASCII text can fold differently (Ä→ä, K→k): fall back to a full
+	// Unicode lower-casing of the haystack. The lower-case of pure ASCII is
+	// ASCII, so an ASCII haystack never needs it.
+	if isASCII(hay) {
+		return false
+	}
+	return strings.Contains(strings.ToLower(hay), lowerNeedle)
+}
+
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
+}
+
+// asciiContainsFold is the allocation-free fast path: it folds only A-Z.
+func asciiContainsFold(hay, lowerNeedle string) bool {
 	n := len(lowerNeedle)
 	for i := 0; i+n <= len(hay); i++ {
 		j := 0
@@ -334,10 +429,15 @@ func (t *Term) match(e *parse.Entry) bool {
 		_, ok := e.Get(t.Key)
 		return ok
 	}
-	if t.kind == cmpTime || (t.Key == "time" && t.Op != OpContains && t.Op != OpEquals) {
+	isCmp := t.Op >= OpGT && t.Op <= OpLE
+	if isCmp && t.kind == cmpTime {
 		return compareInt(e.Time.Compare(t.tm), t.Op)
 	}
-	if t.kind == cmpLevel && t.Op >= OpGT && t.Op <= OpLE {
+	if isCmp && t.kind == cmpLevel {
+		// A line without a level is neither above nor below any level.
+		if e.Level == parse.LevelNone {
+			return false
+		}
 		return compareInt(cmp(int(e.Level), int(t.lvl)), t.Op)
 	}
 	v, ok := e.Get(t.Key)
@@ -364,7 +464,7 @@ func (t *Term) match(e *parse.Entry) bool {
 	}
 	if t.kind == cmpNum {
 		f, err := strconv.ParseFloat(v, 64)
-		if err != nil {
+		if err != nil || math.IsNaN(f) || math.IsNaN(t.num) {
 			return false
 		}
 		switch {
