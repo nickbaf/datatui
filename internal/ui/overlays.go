@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // ---------- context menu ----------
@@ -50,10 +51,14 @@ func (m *Model) menuKey(k tea.KeyPressMsg) tea.Cmd {
 	return nil
 }
 
+// short sanitizes s and truncates it to at most n terminal cells.
 func short(s string, n int) string {
-	r := []rune(s)
-	if len(r) > n {
-		return string(r[:n-1]) + "…"
+	s = sanitize(s)
+	if n <= 0 {
+		return ""
+	}
+	if ansi.StringWidth(s) > n {
+		return ansi.Truncate(s, n, "…")
 	}
 	return s
 }
@@ -209,7 +214,8 @@ func (m *Model) paletteMatches() []action {
 	q := strings.ToLower(m.palette.in.String())
 	var out []action
 	for _, a := range m.actions() {
-		if fuzzy(strings.ToLower(a.label), q) {
+		// Match the id too, so "export" finds "Save matching lines to file".
+		if fuzzy(strings.ToLower(a.label), q) || fuzzy(a.id, q) {
 			out = append(out, a)
 		}
 	}

@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -47,7 +49,14 @@ func (m *Model) layout() layout {
 		l.mainH = 2
 	}
 	if m.showSidebar && m.w > 70 {
+		// The saved width may come from a bigger terminal.
 		l.sideW = m.sidebarW
+		if l.sideW > m.w/2 {
+			l.sideW = m.w / 2
+		}
+		if l.sideW < 16 {
+			l.sideW = 16
+		}
 	}
 	l.tableX = l.sideW
 	l.tableW = m.w - l.sideW
@@ -56,9 +65,11 @@ func (m *Model) layout() layout {
 		if dw > l.tableW-20 {
 			dw = l.tableW - 20
 		}
-		l.detailW = dw
-		l.detailX = m.w - dw
-		l.tableW -= dw
+		if dw >= 12 {
+			l.detailW = dw
+			l.detailX = m.w - dw
+			l.tableW -= dw
+		}
 	}
 	l.tableH = l.mainH
 	l.histX = 1
@@ -84,32 +95,129 @@ func seg(s lipgloss.Style, text string, bg color.Color) string {
 	return s.Render(text)
 }
 
-// fit truncates or pads plain text to exactly w cells.
+// rawLimit caps how much of one line the detail pane shows (and re-wraps on
+// every frame); the rest can still be copied.
+const rawLimit = 32 << 10
+
+// maxDetailLines is how many wrapped lines the message gets in the detail pane.
+const maxDetailLines = 12
+
+// clipBytes returns at most n bytes of s, cut on a rune boundary.
+func clipBytes(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
+
+// isControl reports runes that must never reach the terminal raw: C0
+// controls, DEL, C1 controls and the replacement for invalid UTF-8.
+func isControl(r rune) bool {
+	return r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) || r == utf8.RuneError || isPrepend(r)
+}
+
+// isPrepend reports grapheme "prepend" characters: they glue onto whatever
+// follows (padding, the next column), which breaks width math. They are
+// vanishingly rare in logs, so they are dropped.
+func isPrepend(r rune) bool {
+	switch {
+	case r < 0x600:
+		return false
+	case r >= 0x600 && r <= 0x605, r == 0x6dd, r == 0x70f, r == 0x890, r == 0x891, r == 0x8e2, r == 0xd4e,
+		r == 0x110bd, r == 0x110cd, r == 0x111c2, r == 0x111c3, r == 0x1193f, r == 0x11941, r == 0x11a3a,
+		r >= 0x11a84 && r <= 0x11a89, r == 0x11d46, r == 0x11f02:
+		return true
+	}
+	return false
+}
+
+// isExtend reports characters that attach to the previous one (combining
+// marks, joiners, variation selectors, skin tones).
+func isExtend(r rune) bool {
+	return unicode.In(r, unicode.Mn, unicode.Me, unicode.Mc) || r == 0x200d || r == 0x200c ||
+		(r >= 0xfe00 && r <= 0xfe0f) || (r >= 0x1f3fb && r <= 0x1f3ff) || (r >= 0xe0020 && r <= 0xe007f)
+}
+
+// sanitize makes untrusted text (log lines, field values, source names) safe
+// to print: escape sequences are removed, tabs and line breaks become spaces
+// and any other control characters are dropped. Clean text is returned as is.
+func sanitize(s string) string {
+	clean := true
+	for _, r := range s {
+		if isControl(r) {
+			clean = false
+			break
+		}
+	}
+	if clean {
+		return s
+	}
+	if strings.ContainsAny(s, "\x1b\u009b\u009d\u0090\u009e\u009f") {
+		s = ansi.Strip(s)
+	}
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '\t' || r == '\n' || r == '\r' || r == '\v' || r == '\f':
+			return ' '
+		case r == utf8.RuneError:
+			return '\uFFFD'
+		case isControl(r):
+			return -1
+		}
+		return r
+	}, s)
+}
+
+// fitPlain sanitizes text and truncates or pads it to exactly w cells.
 func fitPlain(text string, w int) string {
 	if w <= 0 {
 		return ""
 	}
-	text = strings.Map(func(r rune) rune {
-		if r == '\t' || r == '\n' || r == '\r' {
-			return ' '
+	// Very long values: only the start can be shown, so do not measure
+	// (or sanitize) the rest on every frame.
+	cut := false
+	if lim := w*8 + 256; len(text) > lim {
+		text, cut = clipBytes(text, lim), true
+	}
+	text = sanitize(text)
+	// A leading combining mark would attach to the previous column.
+	for len(text) > 0 {
+		r, n := utf8.DecodeRuneInString(text)
+		if !isExtend(r) {
+			break
 		}
-		if r < 32 {
-			return -1
-		}
-		return r
-	}, text)
+		text = text[n:]
+	}
+	// A trailing joiner would glue an emoji onto the next column.
+	text = strings.TrimRight(text, "‍")
 	sw := ansi.StringWidth(text)
-	if sw > w {
-		return ansi.Truncate(text, w, "…")
+	if sw > w || (cut && sw == w) {
+		text = ansi.Truncate(text, w, "…")
+		// A wide character cannot be split: pad the cell it leaves.
+		return text + strings.Repeat(" ", w-ansi.StringWidth(text))
+	}
+	if cut {
+		text += "…"
+		sw++
 	}
 	return text + strings.Repeat(" ", w-sw)
 }
 
 // padStyled pads an already-styled string to w cells with background bg.
 func padStyled(s string, w int, bg color.Color) string {
+	if w <= 0 {
+		return ""
+	}
 	sw := ansi.StringWidth(s)
 	if sw > w {
-		return ansi.Truncate(s, w, "")
+		s = ansi.Truncate(s, w, "")
+		if sw = ansi.StringWidth(s); sw == w {
+			return s
+		}
+		// A wide character did not fit in the last cell.
 	}
 	if sw == w {
 		return s
@@ -188,8 +296,12 @@ func (m *Model) View() tea.View {
 		return v
 	}
 	m.zones = m.zones[:0]
+	if m.w < minWidth || m.h < minHeight {
+		v.Content = m.renderTooSmall()
+		return v
+	}
 	if m.mode == modePicker && m.opts.Picker != nil {
-		v.Content = m.opts.Picker.view(m)
+		v.Content = fitScreen(m.opts.Picker.view(m), m.w, m.h)
 		return v
 	}
 
@@ -242,11 +354,30 @@ func (m *Model) View() tea.View {
 		layers = append(layers, m.renderHelp())
 	}
 	if len(layers) > 1 {
-		v.Content = lipgloss.NewCompositor(layers...).Render()
+		v.Content = fitScreen(lipgloss.NewCompositor(layers...).Render(), m.w, m.h)
 	} else {
 		v.Content = base
 	}
 	return v
+}
+
+// Below this size the layout cannot fit; a short notice is shown instead.
+const (
+	minWidth  = 30
+	minHeight = 8
+)
+
+func (m *Model) renderTooSmall() string {
+	lines := make([]string, m.h)
+	msg := []string{"datatui", "terminal too small", fmt.Sprintf("need %dx%d", minWidth, minHeight)}
+	for i := range lines {
+		if i < len(msg) {
+			lines[i] = fitPlain(msg[i], m.w)
+		} else {
+			lines[i] = strings.Repeat(" ", m.w)
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 // ---------- top bar ----------
@@ -462,6 +593,9 @@ func (m *Model) renderFilter(l layout) string {
 		txt := m.filter.text
 		start := x
 		for i, r := range txt {
+			if isControl(r) {
+				r = '?'
+			}
 			s := string(r)
 			if i == m.filter.pos {
 				put(st().Foreground(cBg).Background(cText).Render(s))
@@ -490,7 +624,7 @@ func (m *Model) renderFilter(l layout) string {
 		if neg {
 			cbg, fg = cChipNeg, lipgloss.Color("#f4b8c4")
 		}
-		body := seg(st().Foreground(fg), " "+label+" ", cbg)
+		body := seg(st().Foreground(fg), " "+short(label, 60)+" ", cbg)
 		cross := seg(st().Foreground(cDim), "× ", cbg)
 		bw := ansi.StringWidth(body)
 		if key == "term" {
@@ -574,8 +708,17 @@ func (m *Model) renderSuggest(l layout) *lipgloss.Layer {
 	if w > 60 {
 		w = 60
 	}
+	if w > m.w {
+		w = m.w
+	}
+	if x+w > m.w {
+		x = m.w - w
+	}
 	var rows []string
 	for i, s := range m.suggest {
+		if y+i >= m.h-1 {
+			break // keep the status bar visible on short terminals
+		}
 		bg := cPanel
 		if i == m.suggestSel {
 			bg = cSelFocus
@@ -641,13 +784,16 @@ func (m *Model) renderSidebar(l layout) []string {
 	if maxScroll < 0 {
 		maxScroll = 0
 	}
-	if focused {
+	// Bring the selection into view when it moved (not on every frame, or
+	// the mouse wheel could never scroll away from it).
+	if focused && m.sideSel != m.sideSeen {
 		if m.sideSel < m.sideScroll {
 			m.sideScroll = m.sideSel
 		}
 		if m.sideSel >= m.sideScroll+l.mainH {
 			m.sideScroll = m.sideSel - l.mainH + 1
 		}
+		m.sideSeen = m.sideSel
 	}
 	if m.sideScroll > maxScroll {
 		m.sideScroll = maxScroll
@@ -683,7 +829,7 @@ func (m *Model) renderSidebar(l layout) []string {
 				fg = cFaint
 			}
 			cnt := humanCount(it.count)
-			name := fitPlain(" "+shortSource(it.label), w-4-len(cnt))
+			name := fitPlain(" "+m.shortSrc(it.label), w-4-len(cnt))
 			line = seg(st().Foreground(fg), " "+box, bg) + seg(sText, name, bg) + seg(sFaint, " "+cnt+" ", bg)
 			m.addZone(zone{x: 0, y: y, w: w, h: 1, kind: zSidebarSource, key: it.key, i: i})
 		case it.kind == zSidebarLevel:
@@ -702,6 +848,9 @@ func (m *Model) renderSidebar(l layout) []string {
 				fill = it.count * barW / total
 				if fill == 0 && it.count > 0 {
 					fill = 1
+				}
+				if fill > barW {
+					fill = barW // narrow sidebar: no room for a bar
 				}
 			}
 			line = seg(levelStyle(lv), fitPlain(" "+it.label, 8), bg) +
@@ -755,7 +904,7 @@ func (m *Model) tableCols(w int) []col {
 	if len(m.storeStats.Sources) > 1 {
 		sw := 6
 		for _, s := range m.storeStats.Sources {
-			if n := ansi.StringWidth(shortSource(s.Name)); n > sw {
+			if n := ansi.StringWidth(m.shortSrc(s.Name)); n > sw {
 				sw = n
 			}
 		}
@@ -893,9 +1042,9 @@ func (m *Model) renderTable(l layout) []string {
 			case "level":
 				cell = seg(levelStyle(e.Level), fitPlain(e.Level.Short(), c.w), bg)
 			case "source":
-				cell = seg(st().Foreground(sourceColor(srcIdx[e.Source])), fitPlain(shortSource(e.Source), c.w), bg)
+				cell = seg(st().Foreground(sourceColor(srcIdx[e.Source])), fitPlain(m.shortSrc(e.Source), c.w), bg)
 			case "msg":
-				text := e.Msg
+				text := sanitize(clipBytes(e.Msg, c.w*8+256))
 				var rest strings.Builder
 				e.EachField(func(k, v string) bool {
 					if !shown[k] {
@@ -994,14 +1143,14 @@ func (m *Model) renderDetail(l layout) []string {
 			if focused && i == m.detailSel {
 				bg = cSelFocus
 			}
-			val := f.Value
+			val := sanitize(clipBytes(f.Value, vw*maxDetailLines*4+64))
 			if val == "" {
 				val = `""`
 			}
 			wrapped := strings.Split(ansi.Hardwrap(ansi.Wordwrap(val, vw, " ,;/"), vw, true), "\n")
 			maxL := 6
 			if f.Key == "msg" {
-				maxL = 12
+				maxL = maxDetailLines
 			}
 			if len(wrapped) > maxL {
 				wrapped = append(wrapped[:maxL-1], "…")
@@ -1022,21 +1171,28 @@ func (m *Model) renderDetail(l layout) []string {
 				add(padStyled(line, w, bg), i)
 			}
 		}
-		if js := e.JSON(); js != "" {
-			add("", -1)
-			add(" "+sHeader.Render("RAW JSON"), -1)
-			var buf bytes.Buffer
-			if json.Indent(&buf, []byte(js), " ", "  ") == nil {
-				for _, jl := range strings.Split(buf.String(), "\n") {
-					for _, wl := range strings.Split(ansi.Hardwrap(jl, w-1, true), "\n") {
-						add(" "+colorJSON(wl), -1)
-					}
+		// Raw line (pretty JSON when it is small enough). Huge lines are cut;
+		// the header says so, and Y still copies the whole line.
+		raw, title := e.Raw, "RAW"
+		js := e.JSON()
+		if js != "" {
+			raw, title = js, "RAW JSON"
+		}
+		hdr := " " + sHeader.Render(title)
+		if len(raw) > rawLimit {
+			hdr += sFaint.Render(fmt.Sprintf("  first %s of %s bytes · Y copies all", humanCount(rawLimit), humanCount(len(raw))))
+		}
+		add("", -1)
+		add(hdr, -1)
+		var buf bytes.Buffer
+		if js != "" && len(js) <= rawLimit && json.Indent(&buf, []byte(js), " ", "  ") == nil {
+			for _, jl := range strings.Split(buf.String(), "\n") {
+				for _, wl := range strings.Split(ansi.Hardwrap(sanitize(jl), w-1, true), "\n") {
+					add(" "+colorJSON(wl), -1)
 				}
 			}
 		} else {
-			add("", -1)
-			add(" "+sHeader.Render("RAW"), -1)
-			for _, wl := range strings.Split(ansi.Hardwrap(e.Raw, w-1, true), "\n") {
+			for _, wl := range strings.Split(ansi.Hardwrap(sanitize(clipBytes(raw, rawLimit)), w-1, true), "\n") {
 				add(" "+sDim.Render(wl), -1)
 			}
 		}
@@ -1045,8 +1201,9 @@ func (m *Model) renderDetail(l layout) []string {
 	if maxScroll < 0 {
 		maxScroll = 0
 	}
-	if focused {
-		// Keep the selected field in view.
+	if focused && m.detailSel != m.detSeen {
+		// Bring the selected field into view when it moved.
+		m.detSeen = m.detailSel
 		for i, dl := range lines {
 			if dl.field == m.detailSel {
 				if i < m.detailScroll+1 {
@@ -1119,11 +1276,14 @@ func (m *Model) renderPatterns(l layout) []string {
 	hdr := fmt.Sprintf(" PATTERNS  %d message shapes in %s lines", len(m.patRows), humanCount(total))
 	out[0] = padStyled(sHeader.Render(hdr)+sFaint.Render("   click/enter: show only · x: hide as noise"), w, nil)
 	rows := l.mainH - 1
-	if m.patSel < m.patTop {
-		m.patTop = m.patSel
-	}
-	if m.patSel >= m.patTop+rows {
-		m.patTop = m.patSel - rows + 1
+	if m.patSel != m.patSeen {
+		if m.patSel < m.patTop {
+			m.patTop = m.patSel
+		}
+		if m.patSel >= m.patTop+rows {
+			m.patTop = m.patSel - rows + 1
+		}
+		m.patSeen = m.patSel
 	}
 	if m.patTop > len(m.patRows)-rows {
 		m.patTop = len(m.patRows) - rows
@@ -1205,7 +1365,7 @@ func (m *Model) renderStatus() string {
 		if m.toastErr {
 			sty = levelStyle(parse.LevelError)
 		}
-		left = seg(sty, " "+m.toast, bg)
+		left = seg(sty, " "+short(m.toast, m.w-1), bg)
 	} else {
 		total := m.st.Snapshot().End
 		if total < len(m.matches) {
@@ -1281,24 +1441,43 @@ func box(title string, rows []string, w int) string {
 	return b.String()
 }
 
+// window returns the first index of a list of n items shown in rows lines
+// so that sel stays visible.
+func window(n, rows, sel int) int {
+	if rows <= 0 || n <= rows {
+		return 0
+	}
+	top := sel - rows + 1
+	if top < 0 {
+		top = 0
+	}
+	if top > n-rows {
+		top = n - rows
+	}
+	return top
+}
+
 func (m *Model) renderMenu() *lipgloss.Layer {
 	mn := m.menu
 	w := 20
-	for i, it := range mn.items {
+	for _, it := range mn.items {
 		if n := ansi.StringWidth(it.label) + 6; n > w {
 			w = n
 		}
-		_ = i
 	}
 	if w > m.w-4 {
 		w = m.w - 4
+	}
+	vis := len(mn.items)
+	if vis > m.h-2 {
+		vis = m.h - 2
 	}
 	x, y := mn.x, mn.y
 	if x+w+2 > m.w {
 		x = m.w - w - 2
 	}
-	if y+len(mn.items)+2 > m.h {
-		y = m.h - len(mn.items) - 2
+	if y+vis+2 > m.h {
+		y = m.h - vis - 2
 	}
 	if x < 0 {
 		x = 0
@@ -1306,8 +1485,10 @@ func (m *Model) renderMenu() *lipgloss.Layer {
 	if y < 0 {
 		y = 0
 	}
+	first := window(len(mn.items), vis, mn.sel)
 	var rows []string
-	for i, it := range mn.items {
+	for i := first; i < first+vis && i < len(mn.items); i++ {
+		it := mn.items[i]
 		bg := cPanel
 		if i == mn.sel {
 			bg = cSelFocus
@@ -1317,7 +1498,7 @@ func (m *Model) renderMenu() *lipgloss.Layer {
 			num = fmt.Sprintf("%d", i+1)
 		}
 		rows = append(rows, padStyled(seg(sFaint, " "+num+" ", bg)+seg(sText, fitPlain(it.label, w-4), bg), w, bg))
-		m.addZone(zone{x: x + 1, y: y + 1 + i, w: w, h: 1, kind: zMenuItem, i: i})
+		m.addZone(zone{x: x + 1, y: y + len(rows), w: w, h: 1, kind: zMenuItem, i: i})
 	}
 	return lipgloss.NewLayer(box(mn.title, rows, w)).X(x).Y(y).Z(5)
 }
@@ -1329,13 +1510,20 @@ func (m *Model) renderPalette() *lipgloss.Layer {
 	}
 	acts := m.paletteMatches()
 	in := m.palette.in.String()
-	rows := []string{seg(sAccent, " › ", cPanel) + seg(sText, in, cPanel) + st().Background(cText).Render(" "), ""}
-	x := (m.w - w - 2) / 2
+	rows := []string{seg(sAccent, " › ", cPanel) + seg(sText, short(in, w-4), cPanel) + st().Background(cText).Render(" "), ""}
+	list := 14
 	y := 3
-	for i, a := range acts {
-		if i >= 14 {
-			break
-		}
+	if list+len(rows)+2+y > m.h {
+		y = 0
+		list = m.h - len(rows) - 2
+	}
+	if list < 1 {
+		list = 1
+	}
+	x := (m.w - w - 2) / 2
+	first := window(len(acts), list, m.palette.sel)
+	for i := first; i < first+list && i < len(acts); i++ {
+		a := acts[i]
 		bg := cPanel
 		if i == m.palette.sel {
 			bg = cSelFocus
@@ -1343,7 +1531,7 @@ func (m *Model) renderPalette() *lipgloss.Layer {
 		k := a.keys
 		row := seg(sText, fitPlain(" "+a.label, w-len(k)-2), bg) + seg(sFaint, k+" ", bg)
 		rows = append(rows, padStyled(row, w, bg))
-		m.addZone(zone{x: x + 1, y: y + 1 + len(rows) - 1, w: w, h: 1, kind: zPaletteItem, i: i})
+		m.addZone(zone{x: x + 1, y: y + len(rows), w: w, h: 1, kind: zPaletteItem, i: i})
 	}
 	return lipgloss.NewLayer(box("Commands", rows, w)).X(x).Y(y).Z(6)
 }
@@ -1365,6 +1553,10 @@ func (m *Model) renderHelp() *lipgloss.Layer {
 		}
 	}
 	rows = append(rows, "", seg(sFaint, " press any key to close", cPanel))
+	if max := m.h - 2; len(rows) > max {
+		// Not enough room: keep what fits and say how to close.
+		rows = append(rows[:max-1], seg(sFaint, " … (enlarge the terminal for more) · any key closes", cPanel))
+	}
 	x := (m.w - w - 2) / 2
 	y := (m.h - len(rows) - 2) / 2
 	if y < 0 {
@@ -1373,7 +1565,46 @@ func (m *Model) renderHelp() *lipgloss.Layer {
 	return lipgloss.NewLayer(box("datatui — help", rows, w)).X(x).Y(y).Z(7)
 }
 
+// clipScreen enables fitScreen; tests turn it off to catch overlays that
+// would overflow.
+var clipScreen = true
+
+// fitScreen forces content to exactly h lines of at most w cells, so the
+// terminal never scrolls or wraps whatever the overlays did.
+func fitScreen(content string, w, h int) string {
+	if !clipScreen {
+		return content
+	}
+	lines := strings.Split(content, "\n")
+	if len(lines) > h {
+		lines = lines[:h]
+	}
+	for i, l := range lines {
+		if ansi.StringWidth(l) > w {
+			lines[i] = ansi.Truncate(l, w, "")
+		}
+	}
+	for len(lines) < h {
+		lines = append(lines, "")
+	}
+	return strings.Join(lines, "\n")
+}
+
 var podNameRe = regexp.MustCompile(`^(.*)-[a-z0-9]{8,10}-([a-z0-9]{5})$`)
+
+// shortSrc is shortSource, memoized per model: it runs for every source on
+// every frame.
+func (m *Model) shortSrc(s string) string {
+	if v, ok := m.srcShort[s]; ok {
+		return v
+	}
+	if m.srcShort == nil || len(m.srcShort) > 10000 {
+		m.srcShort = map[string]string{}
+	}
+	v := shortSource(s)
+	m.srcShort[s] = v
+	return v
+}
 
 // shortSource turns "checkout-766c7d6879-jwcrf" into "checkout·jwcrf" so the
 // part that tells pods apart stays visible.

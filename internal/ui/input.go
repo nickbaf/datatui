@@ -183,11 +183,12 @@ func (m *Model) onKey(k tea.KeyPressMsg) tea.Cmd {
 }
 
 func (m *Model) cycleFocus(d int) {
+	l := m.layout()
 	order := []focus{focusTable}
-	if m.showSidebar {
+	if l.sideW > 0 {
 		order = append([]focus{focusSidebar}, order...)
 	}
-	if m.showDetail && m.mode == modeLogs {
+	if l.detailW > 0 {
 		order = append(order, focusDetail)
 	}
 	idx := 0
@@ -234,11 +235,11 @@ func (m *Model) tableKey(k tea.KeyPressMsg) tea.Cmd {
 			return m.onlyPattern(e.Pattern)
 		}
 	case "l", "right":
-		if m.showDetail {
+		if m.layout().detailW > 0 {
 			m.focus = focusDetail
 		}
 	case "h", "left":
-		if m.showSidebar {
+		if m.layout().sideW > 0 {
 			m.focus = focusSidebar
 		}
 	case "e":
@@ -589,16 +590,34 @@ func (m *Model) onWheel(ms tea.Mouse) tea.Cmd {
 		if m.sideScroll < 0 {
 			m.sideScroll = 0
 		}
-	case m.showDetail && m.mode == modeLogs && ms.X >= l.detailX:
+	case l.detailW > 0 && ms.X >= l.detailX:
 		m.detailScroll += d
 		if m.detailScroll < 0 {
 			m.detailScroll = 0
 		}
 	case m.mode == modePatterns:
+		// Like the table: scroll, and keep the selection on screen.
+		rows := m.tableRows()
 		m.patTop += d
+		if m.patTop > len(m.patRows)-rows {
+			m.patTop = len(m.patRows) - rows
+		}
 		if m.patTop < 0 {
 			m.patTop = 0
 		}
+		if m.patSel < m.patTop {
+			m.patSel = m.patTop
+		}
+		if rows > 0 && m.patSel >= m.patTop+rows {
+			m.patSel = m.patTop + rows - 1
+		}
+		if m.patSel >= len(m.patRows) {
+			m.patSel = len(m.patRows) - 1
+		}
+		if m.patSel < 0 {
+			m.patSel = 0
+		}
+		m.patSeen = m.patSel
 	default:
 		m.scroll(d)
 	}
@@ -874,6 +893,9 @@ func (m *Model) handleZoneClick(z *zone, ms tea.Mouse, right bool) tea.Cmd {
 	case zHistReset:
 		return m.setFilterText(strings.Join(m.removeTimeTerms(), " "))
 	case zPatRow:
+		if z.i >= len(m.patRows) {
+			return nil // the list changed since it was drawn
+		}
 		m.patSel = z.i
 		if right {
 			return m.openPatternMenu(m.patRows[z.i], ms)
