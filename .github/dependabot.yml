@@ -1,0 +1,25 @@
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: deps
+    groups:
+      k8s:
+        patterns: ['k8s.io/*', 'sigs.k8s.io/*']
+      charm:
+        patterns: ['charm.land/*', 'github.com/charmbracelet/*']
+      golang-x:
+        patterns: ['golang.org/x/*']
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: ci
+    groups:
+      actions:
+        patterns: ['*']
