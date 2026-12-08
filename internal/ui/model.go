@@ -45,6 +45,10 @@ type Options struct {
 	Picker      *Picker
 	Sources     []source.Source
 	SourcesDone <-chan struct{}
+	// Splash shows the startup logo animation (when the terminal is big
+	// enough). Off by default, so tests and embedders get the app at once.
+	Splash  bool
+	Version string // shown on the splash
 }
 
 // Model is the root Bubble Tea model.
@@ -136,6 +140,11 @@ type Model struct {
 	// Selections last scrolled into view (see renderSidebar & co).
 	sideSeen, detSeen, patSeen int
 	total                      int // lines ingested so far (updated every tick)
+
+	// splash is the startup animation, nil once it is over or skipped.
+	splash *splashState
+	// eatRelease drops the release of the click that skipped the splash.
+	eatRelease bool
 }
 
 type patRow struct {
@@ -181,6 +190,9 @@ func New(ctx context.Context, st *store.Store, miner *patterns.Miner, pipe *inge
 	if opts.Picker != nil {
 		m.mode = modePicker
 	}
+	if opts.Splash {
+		m.splash = &splashState{}
+	}
 	return m
 }
 
@@ -188,6 +200,10 @@ func (m *Model) Init() tea.Cmd {
 	cmds := []tea.Cmd{tick(), m.startFilter()}
 	if m.opts.Picker != nil {
 		cmds = append(cmds, m.opts.Picker.init())
+	}
+	if m.splash != nil {
+		m.splash.start = time.Now()
+		cmds = append(cmds, splashTick())
 	}
 	if len(m.opts.Sources) > 0 {
 		m.startSources(m.opts.Sources...)
@@ -691,14 +707,30 @@ func (m *Model) fixFocus() {
 }
 
 func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if m.splash != nil {
+		if cmd, done := m.splashUpdate(msg); done {
+			return m, cmd
+		}
+	}
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height
 		if m.detailW > m.w/2 {
 			m.detailW = m.w / 2
 		}
+		if m.splash != nil && !splashFits(m.w, m.h, m.opts.Version) {
+			m.splash = nil
+		}
 		m.clampScroll()
 		return m, nil
+	case splashTickMsg:
+		return m, nil // a late frame after the splash was skipped
+	case tea.MouseReleaseMsg:
+		if m.eatRelease {
+			m.eatRelease = false
+			return m, nil
+		}
+		return m, m.onRelease(tea.Mouse(msg))
 	case tickMsg:
 		return m, m.onTick()
 	case filterDoneMsg:
@@ -743,8 +775,6 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.onKey(msg)
 	case tea.MouseClickMsg:
 		return m, m.onClick(tea.Mouse(msg))
-	case tea.MouseReleaseMsg:
-		return m, m.onRelease(tea.Mouse(msg))
 	case tea.MouseMotionMsg:
 		return m, m.onMotion(tea.Mouse(msg))
 	case tea.MouseWheelMsg:

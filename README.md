@@ -161,6 +161,7 @@ datatui docker [CONTAINER...]    Docker
 -q FILTER         start with a filter, e.g. -q 'level>=warn -msg:health'
 -f                keep following files as they grow (survives rotation)
 --max-lines N     keep at most N lines in memory (default 5000000)
+--no-splash       skip the startup logo animation (or set DATATUI_NO_SPLASH=1)
 --context NAME    kube context (default: current)
 -n NAMESPACE      namespace · -A all namespaces
 -l SELECTOR       label selector, e.g. app=api,tier!=cache
