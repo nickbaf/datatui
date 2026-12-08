@@ -38,6 +38,12 @@ type Miner struct {
 	sim    float64
 	maxPer int
 	ver    uint64 // bumped whenever a cluster is added or a template changes
+	// maxAll caps the total number of clusters. Once it is reached, a
+	// message that matches nothing joins the closest cluster of its group,
+	// or the shared overflow cluster ("<*>") if its group is empty, so
+	// memory stays bounded however varied the input is.
+	maxAll   int
+	overflow *Cluster
 }
 
 type groupKey struct {
@@ -61,6 +67,7 @@ func NewMiner(sim float64) *Miner {
 		groups: map[groupKey][]*Cluster{},
 		sim:    sim,
 		maxPer: 200,
+		maxAll: 10000,
 	}
 }
 
@@ -73,18 +80,50 @@ func hasDigit(s string) bool {
 	return false
 }
 
+// maxTokens and maxTokenLen bound how much of a message a template keeps.
+const (
+	maxTokens   = 40
+	maxTokenLen = 64
+)
+
+// tokenize splits msg into at most maxTokens tokens. The tokens are slices
+// of msg; callers that keep them must copy them (see keep).
 func tokenize(msg string) []string {
 	f := strings.Fields(msg)
-	if len(f) > 40 {
-		f = f[:40]
+	if len(f) > maxTokens {
+		f = f[:maxTokens]
 	}
 	for i, t := range f {
 		// Pre-mask obvious variables: numbers, ids, hex, ips, uuids.
 		if hasDigit(t) && !isWordWithTrailingDigit(t) {
 			f[i] = wildcard
+		} else if len(t) > maxTokenLen {
+			f[i] = clip(t)
 		}
 	}
 	return f
+}
+
+// clip cuts a long token to maxTokenLen bytes on a rune boundary.
+func clip(t string) string {
+	n := maxTokenLen
+	for n > 0 && !utf8.RuneStart(t[n]) {
+		n--
+	}
+	return t[:n]
+}
+
+// keep copies tokens so a cluster does not pin the (possibly huge) line the
+// message was sliced from after the store has evicted it.
+func keep(toks []string) []string {
+	out := make([]string, len(toks))
+	for i, t := range toks {
+		if t != wildcard {
+			t = strings.Clone(t)
+		}
+		out[i] = t
+	}
+	return out
 }
 
 // isWordWithTrailingDigit keeps tokens like "http2" or "v1" intact.
@@ -121,10 +160,21 @@ func (m *Miner) Add(msg string, at time.Time, level uint8) int {
 		}
 	}
 	if best == nil || bestSim < m.sim {
-		if len(m.groups[key]) >= m.maxPer && best != nil {
-			// Group is saturated: merge into the closest cluster.
-		} else {
-			best = &Cluster{ID: len(m.all), Tokens: append([]string(nil), toks...), First: at}
+		switch {
+		case best != nil && (len(m.groups[key]) >= m.maxPer || len(m.all) >= m.maxAll):
+			// Group or miner is saturated: merge into the closest cluster.
+		case len(m.all) >= m.maxAll:
+			if m.overflow == nil {
+				m.overflow = &Cluster{ID: len(m.all), Tokens: []string{wildcard}, First: at}
+				m.all = append(m.all, m.overflow)
+				m.ver++
+			}
+			best = m.overflow
+		default:
+			best = &Cluster{ID: len(m.all), Tokens: keep(toks), First: at}
+			if _, ok := m.groups[key]; !ok {
+				key.first = strings.Clone(key.first) // the map keeps the key
+			}
 			m.groups[key] = append(m.groups[key], best)
 			m.all = append(m.all, best)
 			m.ver++
@@ -146,26 +196,21 @@ func (m *Miner) Add(msg string, at time.Time, level uint8) int {
 	return best.ID
 }
 
+// similarity is the share of positions where template a and message b hold
+// the same token, as in Drain. A wildcard in the template only matches a
+// token the tokenizer already masked, so a template that has degraded to
+// mostly wildcards stops absorbing unrelated messages.
 func similarity(a, b []string) float64 {
 	if len(a) == 0 {
 		return 1
 	}
 	same := 0
-	params := 0
 	for i := range a {
-		if a[i] == wildcard {
-			params++
-			continue
-		}
 		if a[i] == b[i] {
 			same++
 		}
 	}
-	denom := len(a) - params
-	if denom == 0 {
-		return 1
-	}
-	return float64(same) / float64(denom)
+	return float64(same) / float64(len(a))
 }
 
 // Snapshot is a copy of a cluster for display.

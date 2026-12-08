@@ -140,8 +140,9 @@ func TestSimilarity(t *testing.T) {
 		want float64
 	}{
 		{nil, nil, 1},
-		{[]string{wildcard, wildcard}, []string{"x", "y"}, 1},
-		{[]string{"a", wildcard}, []string{"a", "y"}, 1},
+		{[]string{wildcard, wildcard}, []string{"x", "y"}, 0},
+		{[]string{wildcard, wildcard}, []string{wildcard, wildcard}, 1},
+		{[]string{"a", wildcard}, []string{"a", "y"}, 0.5},
 		{[]string{"a", "b"}, []string{"a", "c"}, 0.5},
 		{[]string{"a", "b"}, []string{"c", "d"}, 0},
 	}
