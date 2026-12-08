@@ -8,7 +8,11 @@ import (
 	"time"
 )
 
-const splashTagline = "Logs you can actually explore."
+// splashTagline and splashArt are pieces of assets/brand/splash.txt.
+const (
+	splashTagline = "logs you can actually explore!"
+	splashArt     = "▀██████░"
+)
 
 // The splash shows the logo first, then gives way to the app on its own,
 // while the data loads underneath.
@@ -17,7 +21,7 @@ func TestSplashShowsThenEnds(t *testing.T) {
 	p := writeFile(t, "app.log", jsonLines(200, 10))
 	began := time.Now()
 	tm := start(t, startOpts{splash: true}, p)
-	s := tm.waitText(uiTimeout, splashTagline, "██████╗")
+	s := tm.waitText(uiTimeout, splashTagline, splashArt)
 	if !strings.Contains(s, "e2e-test") {
 		t.Errorf("splash does not show the version:\n%s", s)
 	}
@@ -34,7 +38,7 @@ func TestSplashShowsThenEnds(t *testing.T) {
 	// The tagline is gone before the last cells finish flying; give the
 	// dissolve time to end so the next key reaches the app.
 	time.Sleep(500 * time.Millisecond)
-	if s := tm.screen(); strings.Contains(s, "██████╗") || strings.Contains(s, splashTagline) {
+	if s := tm.screen(); strings.Contains(s, splashArt) || strings.Contains(s, splashTagline) {
 		t.Errorf("splash still on screen:\n%s", s)
 	}
 	waitCounts(tm, uiTimeout, "200", "200")

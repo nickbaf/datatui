@@ -95,7 +95,7 @@ func TestSplashFramesFitAndAreDeterministic(t *testing.T) {
 func TestSplashShowsLogoThenApp(t *testing.T) {
 	h := newSplash(t, 120, 32, Options{Version: "1.2.3"})
 	scr := h.screen()
-	for _, want := range []string{"██████╗", splashTagline, "v1.2.3"} {
+	for _, want := range []string{strings.TrimSpace(splashArtLines[1]), splashTagline, "v1.2.3"} {
 		if !strings.Contains(scr, want) {
 			t.Fatalf("splash missing %q:\n%s", want, scr)
 		}
@@ -238,5 +238,19 @@ func TestParseFrameWideAndStyles(t *testing.T) {
 	over[2] = splashCell{set: true, r: "x"}
 	if got := ansi.Strip(composeSplash(line, over, 6, 1)); got != "a xb  " {
 		t.Fatalf("got %q", got)
+	}
+}
+
+// The embedded art is a copy of the brand file; they must not drift.
+func TestSplashArtMatchesBrand(t *testing.T) {
+	want, err := os.ReadFile("../../assets/brand/splash.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if splashFile != string(want) {
+		t.Fatal("internal/ui/splash.txt differs from assets/brand/splash.txt; copy it over")
+	}
+	if len(splashArtLines) < 2 || splashTagline == "" {
+		t.Fatalf("splash file did not split into art and tagline: %d lines, tagline %q", len(splashArtLines), splashTagline)
 	}
 }

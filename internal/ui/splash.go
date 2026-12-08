@@ -1,6 +1,7 @@
 package ui
 
 import (
+	_ "embed"
 	"fmt"
 	"math"
 	"strings"
@@ -18,16 +19,24 @@ import (
 // the right) while the app is revealed underneath. Sources start at once; the
 // splash only covers the screen. Any key or click skips it.
 
-// splashArt is the block-letter logo. It is the only place the art lives, so
-// it can be swapped for other art of any size (lines may be ragged).
-const splashArt = `██████╗  █████╗ ████████╗ █████╗ ████████╗██╗   ██╗██╗
-██╔══██╗██╔══██╗╚══██╔══╝██╔══██╗╚══██╔══╝██║   ██║██║
-██║  ██║███████║   ██║   ███████║   ██║   ██║   ██║██║
-██║  ██║██╔══██║   ██║   ██╔══██║   ██║   ██║   ██║██║
-██████╔╝██║  ██║   ██║   ██║  ██║   ██║   ╚██████╔╝██║
-╚═════╝ ╚═╝  ╚═╝   ╚═╝   ╚═╝  ╚═╝   ╚═╝    ╚═════╝ ╚═╝`
+// splashFile is a copy of assets/brand/splash.txt (go:embed cannot reach
+// outside the package; a test keeps the two identical). Every line but the
+// last is the logo; the last line is the tagline. The art can be swapped for
+// any other art of any size (lines may be ragged).
+//
+//go:embed splash.txt
+var splashFile string
 
-const splashTagline = "Logs you can actually explore."
+var splashArtLines, splashTagline = splitSplash(splashFile)
+
+// splitSplash splits the splash file into the logo lines and the tagline.
+func splitSplash(s string) (art []string, tagline string) {
+	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
+	if len(lines) < 2 {
+		return lines, ""
+	}
+	return lines[:len(lines)-1], strings.TrimSpace(lines[len(lines)-1])
+}
 
 const (
 	splashHold     = 1500 * time.Millisecond
@@ -113,8 +122,6 @@ type splashGlyph struct {
 	logo  bool // takes part in the shimmer
 }
 
-var splashArtLines = strings.Split(splashArt, "\n")
-
 func splashArtSize() (w, h int) {
 	for _, l := range splashArtLines {
 		if n := utf8.RuneCountInString(l); n > w {
@@ -141,9 +148,9 @@ func splashBlock(version string) (glyphs []splashGlyph, bw, bh int) {
 		for _, r := range l {
 			if r != ' ' {
 				c := gradient(float64(x) / float64(max(aw-1, 1)))
-				solid := r == '█'
-				if !solid {
-					c = c.lerp(splashBg, 0.45) // the shadow strokes
+				solid := r == '█' || r == '▀' || r == '▄'
+				if splashShadow(r) {
+					c = c.lerp(splashBg, 0.45) // the drop shadow
 				}
 				glyphs = append(glyphs, splashGlyph{x: ax + x, y: y, r: string(r), color: c, solid: solid, logo: true})
 			}
@@ -163,6 +170,12 @@ func splashBlock(version string) (glyphs []splashGlyph, bw, bh int) {
 	text(splashTagline, ah+1, splashDim)
 	text(ver, ah+2, splashDust)
 	return glyphs, bw, ah + 3
+}
+
+// splashShadow reports whether r is part of the art's drop shadow (light
+// shades or box-drawing strokes), which is drawn dimmer than the letters.
+func splashShadow(r rune) bool {
+	return r == '░' || r == '▒' || (r >= 0x2500 && r <= 0x257f)
 }
 
 func splashVersion(v string) string {
