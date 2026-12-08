@@ -109,6 +109,12 @@ type fieldTop struct {
 	Number   bool
 	MaxLen   int
 	Distinct int
+	// For role hints (see roleHints), over the values tracked in the
+	// sample: how many are non-empty, and how many read as a level or a
+	// time. The last two are only counted when most lines lack that role.
+	NonEmpty  int
+	LevelVals int
+	TimeVals  int
 }
 
 type statsMsg struct {
@@ -119,6 +125,8 @@ type statsMsg struct {
 	levels   [parse.LevelFatal + 1]int
 	sources  map[string]int
 	sampled  int
+	noLevel  int // sampled lines without a level
+	noTime   int // sampled lines without a time of their own
 }
 
 const fieldSample = 20000
@@ -235,6 +243,12 @@ func runStats(gen int, v store.View, seqs []int, width int, from, to time.Time) 
 				continue
 			}
 			res.sampled++
+			if e.Level == parse.LevelNone {
+				res.noLevel++
+			}
+			if !e.HasTime {
+				res.noTime++
+			}
 			e.EachField(func(key, val string) bool {
 				a := accs[key]
 				if a == nil {
@@ -254,10 +268,23 @@ func runStats(gen int, v store.View, seqs []int, width int, from, to time.Time) 
 				return true
 			})
 		}
+		wantLevel, wantTime := res.noLevel*2 >= res.sampled, res.noTime*2 >= res.sampled
 		for k, a := range accs {
 			ft := fieldTop{Key: k, Present: a.present, Sample: res.sampled, Number: a.number, MaxLen: a.maxLen, Distinct: len(a.vals)}
 			for val, c := range a.vals {
 				ft.Top = append(ft.Top, store.ValueCount{Value: val, Count: c})
+				if val == "" {
+					continue
+				}
+				ft.NonEmpty += c
+				if wantLevel && parse.ParseLevel(val) != parse.LevelNone {
+					ft.LevelVals += c
+				}
+				if wantTime {
+					if _, ok := parse.ParseTime(val); ok {
+						ft.TimeVals += c
+					}
+				}
 			}
 			sort.Slice(ft.Top, func(i, j int) bool {
 				if ft.Top[i].Count != ft.Top[j].Count {

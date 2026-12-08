@@ -962,7 +962,11 @@ func (m *Model) buildSidebar() []sideItem {
 		hasLevel = true
 		items = append(items, sideItem{kind: zSidebarLevel, key: lv.Name(), label: lv.Name(), count: m.stats.levels[lv]})
 	}
-	if !hasLevel {
+	hints := m.roleHints()
+	for _, h := range hints {
+		items = append(items, sideItem{kind: zSidebarHint, key: h.key, val: h.role.String(), label: h.label()})
+	}
+	if !hasLevel && len(hints) == 0 {
 		items = items[:len(items)-1]
 	}
 	if len(m.stats.fields) > 0 {
@@ -1080,6 +1084,14 @@ func (m *Model) renderSidebar(l layout) []string {
 			line = seg(sKey, name, bg) + seg(sFaint, " "+pct+" ", bg) + seg(colStyle, col, bg)
 			m.addZone(zone{x: 0, y: y, w: w - 2, h: 1, kind: zSidebarField, key: it.key, i: i})
 			m.addZone(zone{x: w - 2, y: y, w: 2, h: 1, kind: zSidebarColumn, key: it.key, i: i})
+		case it.kind == zSidebarHint:
+			lbl := it.label
+			if ansi.StringWidth(lbl)+5 > w {
+				lbl = roleHint{roleByName(it.val), it.key}.shortLabel()
+			}
+			line = seg(sAccent, fitPlain(" ? "+lbl, w-2), bg) + seg(sDim, " ×", bg)
+			m.addZone(zone{x: 0, y: y, w: w - 2, h: 1, kind: zSidebarHint, key: it.key, val: it.val, i: i})
+			m.addZone(zone{x: w - 2, y: y, w: 2, h: 1, kind: zSidebarHintClose, key: it.key, val: it.val, i: i})
 		case it.kind == zSidebarValue:
 			cnt := humanCount(it.count)
 			val := it.label
@@ -1326,7 +1338,12 @@ func (m *Model) renderDetail(l layout) []string {
 		if !e.HasTime {
 			ts += "  (arrival)"
 		}
-		add(" "+sDim.Render(ts), -1)
+		tsLine := " " + sDim.Render(ts)
+		if k := e.RoleKey(parse.RoleTime); k != "" {
+			tsLine += sFaint.Render("  ← " + short(k, w/3))
+		}
+		add(tsLine, -1)
+		parsed := detailParsed(e)
 		add("", -1)
 		fields := m.detailFields()
 		kw := 6
@@ -1351,7 +1368,20 @@ func (m *Model) renderDetail(l layout) []string {
 			if val == "" {
 				val = `""`
 			}
-			wrapped := strings.Split(ansi.Hardwrap(ansi.Wordwrap(val, vw, " ,;/"), vw, true), "\n")
+			// Where a parsed level or message came from ("← sev"), when
+			// that is not a field of the same name.
+			from, wrapW := "", vw
+			if r := synthRole(f.Key); i < parsed && r != parse.RoleNone {
+				if k := e.RoleKey(r); k != "" && k != f.Key {
+					from = " ← " + short(k, vw/3)
+					if vw-ansi.StringWidth(from) >= 8 {
+						wrapW = vw - ansi.StringWidth(from)
+					} else {
+						from = ""
+					}
+				}
+			}
+			wrapped := strings.Split(ansi.Hardwrap(ansi.Wordwrap(val, wrapW, " ,;/"), wrapW, true), "\n")
 			maxL := 6
 			if f.Key == "msg" {
 				maxL = maxDetailLines
@@ -1371,7 +1401,12 @@ func (m *Model) renderDetail(l layout) []string {
 				if j == 0 {
 					k = f.Key
 				}
-				line := seg(sKey, " "+fitPlain(k, kw)+"  ", bg) + seg(vs, fitPlain(wl, vw), bg)
+				line := seg(sKey, " "+fitPlain(k, kw)+"  ", bg)
+				if j == 0 && from != "" {
+					line += seg(vs, fitPlain(wl, wrapW), bg) + seg(sFaint, from, bg)
+				} else {
+					line += seg(vs, fitPlain(wl, vw), bg)
+				}
 				add(padStyled(line, w, bg), i)
 			}
 		}

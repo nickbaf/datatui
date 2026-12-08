@@ -254,7 +254,7 @@ func FuzzParse(f *testing.F) {
 		if e.mk >= 0 {
 			// Msg is the first leaf whose key is the message key.
 			for _, l := range ref {
-				if k, i := classify(l.K); k == keyMsg && i == e.mk {
+				if k, i := tableAt(e.rv).classify(l.K); k == keyMsg && i == e.mk {
 					if e.Msg != strings.TrimRight(l.V, "\r\n") {
 						t.Fatalf("Msg = %q, want %q (%q)", e.Msg, l.V, line)
 					}
@@ -497,6 +497,59 @@ func FuzzJSONBuild(f *testing.F) {
 		for _, l := range ref {
 			if !utf8.ValidString(l.V) {
 				t.Fatalf("invalid UTF-8 value %q", l.V)
+			}
+		}
+	})
+}
+
+// FuzzParseRoles parses with random preferred role keys and checks the same
+// invariants as FuzzParse, plus that a preferred key supplies its role.
+func FuzzParseRoles(f *testing.F) {
+	f.Add(`{"sev":"E","when":"2024-05-01T10:00:00Z","text2":"hi","msg":"x"}`, "sev", "when", "text2")
+	f.Add(`{"log":{"sev":"warn"},"level":"info"}`, "LOG.Sev", "", "")
+	f.Add(`sev=error when=1714557600 text2="a b" msg=x`, "sev", "when", "text2")
+	f.Add(`{"level":"2024-05-01T10:00:00Z","ts":"info"}`, "ts", "level", "msg")
+	f.Add(`{"a":"1","a":"error"}`, "a", "a", "a")
+	for _, s := range parseSeeds {
+		f.Add(s, "level", "time", "message")
+	}
+	f.Fuzz(func(t *testing.T, line, lk, tk, mk string) {
+		SetRoleKeys([]string{lk}, []string{tk}, []string{mk})
+		defer SetRoleKeys(nil, nil, nil)
+		e := Parse(line, "src", now)
+		checkEntry(t, line, e)
+		ref, valid := refFlatten(line)
+		if !valid || e.Format != FormatJSON {
+			return
+		}
+		var want []Field
+		for _, l := range ref {
+			if !e.consumed(l.K) {
+				want = append(want, Field{l.K, l.V})
+			}
+		}
+		if got := e.Fields(); !slices.Equal(got, want) {
+			t.Fatalf("Fields(%q)\n got %q\nwant %q", line, got, want)
+		}
+		// A preferred level key with a recognisable value sets the level
+		// from its first such occurrence. (Keys are taken in the order
+		// level, time, message, so the level key is never shadowed.)
+		lkey := strings.TrimSpace(lk)
+		if lkey == "" {
+			return
+		}
+		for _, l := range ref {
+			if !equalFoldASCII(l.K, lkey) {
+				continue
+			}
+			if lv := ParseLevel(l.V); lv != LevelNone {
+				if e.Level != lv {
+					t.Fatalf("level %v, want %v from %q (%q)", e.Level, lv, l.K, line)
+				}
+				if v, ok := e.Get(l.K); ok && !isReserved(e, l.K) {
+					t.Fatalf("preferred level key %q still readable as %q", l.K, v)
+				}
+				break
 			}
 		}
 	})

@@ -19,7 +19,9 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/term"
 
+	"github.com/nickbaf/datatui/internal/config"
 	"github.com/nickbaf/datatui/internal/ingest"
+	"github.com/nickbaf/datatui/internal/parse"
 	"github.com/nickbaf/datatui/internal/patterns"
 	"github.com/nickbaf/datatui/internal/source"
 	"github.com/nickbaf/datatui/internal/store"
@@ -54,6 +56,17 @@ COMMON FLAGS
   -q FILTER       start with a filter, e.g. -q 'level>=warn -msg:health'
   --max-lines N   keep at most N lines in memory (default 5000000)
   --no-splash     skip the startup logo (or set DATATUI_NO_SPLASH=1)
+
+FIELD ROLES (when level, time or message detection misses a field)
+  --level-field KEYS   fields that hold the level, e.g. --level-field sev
+  --time-field KEYS    fields that hold the time, e.g. --time-field when
+  --msg-field KEYS     fields that hold the message, e.g. --msg-field text2
+                       KEYS is comma-separated; nested JSON keys use dots
+                       (log.sev). These override the saved roles for this run
+                       only. Roles chosen in the app (right-click a field →
+                       Use as level) are saved to the config file:
+                       $DATATUI_CONFIG, or datatui/config.json in your user
+                       config directory.
 
 K8S FLAGS
   --context NAME  kube context (default: current)
@@ -98,6 +111,9 @@ func run(args []string) error {
 	container := fs.String("c", "", "container")
 	since := fs.Duration("since", 10*time.Minute, "start this far back")
 	tail := fs.Int64("tail", -1, "lines per container to start with")
+	levelField := fs.String("level-field", "", "fields that hold the level")
+	timeField := fs.String("time-field", "", "fields that hold the time")
+	msgField := fs.String("msg-field", "", "fields that hold the message")
 
 	// Allow flags after positional args: datatui app.log -f
 	var pos []string
@@ -122,6 +138,9 @@ func run(args []string) error {
 	}
 
 	opts := ui.Options{Filter: *q, Version: version, Splash: !*noSplash && !envTrue("DATATUI_NO_SPLASH")}
+	setFlags := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { setFlags[f.Name] = true })
+	applyRoles(&opts, setFlags, *levelField, *timeField, *msgField)
 	var srcs []source.Source
 	switch sub {
 	case "k8s", "kube":
@@ -215,6 +234,35 @@ func run(args []string) error {
 	cancel()
 	pipe.Close()
 	return friendlyErr(err)
+}
+
+// applyRoles loads the saved field roles and applies them, with any
+// --level-field, --time-field or --msg-field flags taking their place for
+// this run. A missing config file is fine; a bad one is reported in the app
+// (never fatal) and ignored.
+func applyRoles(opts *ui.Options, set map[string]bool, level, tim, msg string) {
+	var roles config.Roles
+	path, err := config.Path()
+	if err != nil {
+		opts.Warning = "field roles will not be saved: " + err.Error()
+	} else {
+		opts.ConfigPath = path
+		c, err := config.Load(path)
+		if err != nil {
+			opts.Warning = "config ignored: " + err.Error()
+		}
+		roles = c.Roles
+	}
+	if set["level-field"] {
+		roles.Level, opts.RolesFromFlags = config.SplitKeys(level), true
+	}
+	if set["time-field"] {
+		roles.Time, opts.RolesFromFlags = config.SplitKeys(tim), true
+	}
+	if set["msg-field"] {
+		roles.Msg, opts.RolesFromFlags = config.SplitKeys(msg), true
+	}
+	parse.SetRoleKeys(roles.Level, roles.Time, roles.Msg)
 }
 
 // dockerSince turns --since into docker's spelling. docker reads "0s" as

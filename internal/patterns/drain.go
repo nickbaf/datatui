@@ -71,6 +71,13 @@ func NewMiner(sim float64) *Miner {
 	}
 }
 
+// Fresh returns an empty miner with the same settings.
+func (m *Miner) Fresh() *Miner {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return &Miner{groups: map[groupKey][]*Cluster{}, sim: m.sim, maxPer: m.maxPer, maxAll: m.maxAll}
+}
+
 func hasDigit(s string) bool {
 	for _, r := range s {
 		if unicode.IsDigit(r) {

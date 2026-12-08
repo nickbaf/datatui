@@ -234,6 +234,17 @@ func TestPaletteActions(t *testing.T) {
 				t.Fatalf("columns %v", h.m.columns)
 			}
 		}},
+		"roles": {setup: func(h *harness) {
+			parse.SetRoleKeys([]string{"service"}, nil, nil)
+			h.t.Cleanup(func() { parse.SetRoleKeys(nil, nil, nil) })
+		}, check: func(t *testing.T, h *harness, _ string, _ bool) {
+			if l, tm, ms := parse.RoleKeys(); len(l)+len(tm)+len(ms) != 0 {
+				t.Fatalf("roles not reset: %q %q %q", l, tm, ms)
+			}
+			if h.m.reparsing || !strings.Contains(h.m.toast, "automatic") {
+				t.Fatalf("reparsing %v toast %q", h.m.reparsing, h.m.toast)
+			}
+		}},
 		"help": {check: func(t *testing.T, h *harness, _ string, _ bool) {
 			if !h.m.help {
 				t.Fatal("no help")
@@ -471,7 +482,7 @@ func TestCellMenuOnColumn(t *testing.T) {
 	e := h.m.selected()
 	svc, _ := e.Get("service")
 	got := menuLabels(h.m)
-	want := []string{"Only  service = " + svc, "Hide  service = " + svc, "Remove column", "Only lines that have service", "Copy value", "Only this message pattern", "Hide this message pattern", "Copy whole line"}
+	want := []string{"Only  service = " + svc, "Hide  service = " + svc, "Remove column", "Only lines that have service", "Use as level", "Use as time", "Use as message", "Copy value", "Only this message pattern", "Hide this message pattern", "Copy whole line"}
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("labels %q", got)
 	}
@@ -613,7 +624,7 @@ func TestSidebarMenus(t *testing.T) {
 
 	h.singleZone(h.mustZone(zSidebarField, "path"), true)
 	lbls := menuLabels(h.m)
-	if len(lbls) != 3 || lbls[1] != "Only lines that have path" || lbls[2] != "Only lines without path" {
+	if len(lbls) != 6 || lbls[1] != "Only lines that have path" || lbls[2] != "Only lines without path" || lbls[3] != "Use as level" {
 		t.Fatalf("field menu %q", lbls)
 	}
 	h.press("3")

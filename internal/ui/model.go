@@ -49,6 +49,14 @@ type Options struct {
 	// enough). Off by default, so tests and embedders get the app at once.
 	Splash  bool
 	Version string // shown on the splash
+	// ConfigPath is the settings file field roles chosen in the app are
+	// saved to ("" = they are not saved).
+	ConfigPath string
+	// RolesFromFlags says the field roles came from command line flags:
+	// they are for this run only, so changes are not saved either.
+	RolesFromFlags bool
+	// Warning is shown as an error toast at startup (a bad config file…).
+	Warning string
 }
 
 // Model is the root Bubble Tea model.
@@ -150,6 +158,15 @@ type Model struct {
 	splash *splashState
 	// eatRelease drops the release of the click that skipped the splash.
 	eatRelease bool
+
+	// field roles (see roles.go)
+	reparseID     int
+	reparseCancel context.CancelFunc
+	reparsing     bool
+	reparseNote   string
+	colsUser      bool            // the user chose the columns
+	hintOff       map[string]bool // dismissed role hints
+	pendingWarn   string          // Options.Warning, held back by the splash
 }
 
 type patRow struct {
@@ -203,11 +220,15 @@ func New(ctx context.Context, st *store.Store, miner *patterns.Miner, pipe *inge
 	}
 	m.filter.Set(opts.Filter)
 	m.applyFilter()
-	if opts.Picker != nil {
-		m.mode = modePicker
+	if opts.Warning != "" {
+		m.flash(opts.Warning, true)
 	}
 	if opts.Splash {
 		m.splash = &splashState{}
+		m.pendingWarn = opts.Warning // shown again once the splash is over
+	}
+	if opts.Picker != nil {
+		m.mode = modePicker
 	}
 	return m
 }
@@ -615,7 +636,7 @@ func (m *Model) keepPosition(prevSeq int) {
 // ---------- columns ----------
 
 func (m *Model) toggleColumn(key string) {
-	m.colsTouched = true
+	m.colsTouched, m.colsUser = true, true
 	for i, c := range m.columns {
 		if c == key {
 			m.columns = append(m.columns[:i], m.columns[i+1:]...)
@@ -726,6 +747,10 @@ type toastMsg struct {
 
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	_, cmd := m.update(msg)
+	if m.pendingWarn != "" && m.splash == nil {
+		m.flash(m.pendingWarn, true)
+		m.pendingWarn = ""
+	}
 	// Any message can change the number of visible rows (panes toggled,
 	// histogram hidden, data evicted…); keep the cursor and scroll valid.
 	m.clampScroll()
@@ -797,6 +822,13 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case toastMsg:
 		m.flash(msg.text, msg.err)
+		return m, nil
+	case reparseMsg:
+		return m, m.onReparse(msg)
+	case rolesSavedMsg:
+		if msg.err != nil {
+			m.flash("could not save field roles: "+msg.err.Error(), true)
+		}
 		return m, nil
 	case pickerMsg:
 		if m.opts.Picker != nil {

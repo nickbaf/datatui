@@ -6,6 +6,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/nickbaf/datatui/internal/parse"
 )
 
 // ---------- context menu ----------
@@ -66,7 +68,18 @@ func short(s string, n int) string {
 	return s
 }
 
+// openFieldMenu opens the menu for a field and one of its values. The names
+// msg, level and source stand for the parsed message, level and source.
 func (m *Model) openFieldMenu(key, val string, ms tea.Mouse) tea.Cmd {
+	var roles []menuItem
+	if key != "msg" && key != "level" && key != "source" {
+		roles = m.roleItems(key, parse.RoleNone)
+	}
+	return m.openFieldMenuWith(key, val, ms, roles)
+}
+
+// openFieldMenuWith is openFieldMenu with the field role items given.
+func (m *Model) openFieldMenuWith(key, val string, ms tea.Mouse, roles []menuItem) tea.Cmd {
 	items := []menuItem{
 		{label: fmt.Sprintf("Only  %s = %s", key, short(val, 30)), act: func(m *Model) tea.Cmd { return m.addTerm(fieldTerm(key, val, false)) }},
 		{label: fmt.Sprintf("Hide  %s = %s", key, short(val, 30)), act: func(m *Model) tea.Cmd { return m.addTerm(fieldTerm(key, val, true)) }},
@@ -84,9 +97,23 @@ func (m *Model) openFieldMenu(key, val string, ms tea.Mouse) tea.Cmd {
 	if key == "source" {
 		items = append(items, menuItem{label: "Solo this source", act: func(m *Model) tea.Cmd { return m.soloSource(val) }})
 	}
+	items = append(items, roles...)
 	items = append(items, menuItem{label: "Copy value", act: func(m *Model) tea.Cmd { return m.copyText(val, key) }})
 	m.menu = &menu{x: ms.X, y: ms.Y, title: key, items: items}
 	return nil
+}
+
+// synthRole is the role of the parsed value shown under a reserved name.
+func synthRole(key string) parse.Role {
+	switch key {
+	case "level":
+		return parse.RoleLevel
+	case "msg":
+		return parse.RoleMsg
+	case "time":
+		return parse.RoleTime
+	}
+	return parse.RoleNone
 }
 
 // openCellMenu opens the menu for the table cell under the mouse.
@@ -95,12 +122,23 @@ func (m *Model) openCellMenu(ms tea.Mouse) tea.Cmd {
 	if e == nil {
 		return nil
 	}
-	key := m.columnAt(ms.X)
+	col := m.columnAt(ms.X)
+	key := col
 	val, ok := e.Get(key)
 	if key == "time" || key == "" || !ok {
 		key, val = "msg", e.Msg
 	}
-	if err := m.openFieldMenu(key, val, ms); err != nil {
+	var roles []menuItem
+	switch r := synthRole(col); {
+	case r != parse.RoleNone:
+		// The level, time or message column: offer to stop using the
+		// field it came from, if the user chose it.
+		roles = m.roleItems(e.RoleKey(r), r)
+	case key == "source" && e.Source != "":
+	case key != "msg":
+		roles = m.roleItems(key, parse.RoleNone)
+	}
+	if err := m.openFieldMenuWith(key, val, ms, roles); err != nil {
 		return err
 	}
 	pat := e.Pattern
@@ -113,12 +151,31 @@ func (m *Model) openCellMenu(ms tea.Mouse) tea.Cmd {
 	return nil
 }
 
+// openDetailMenu opens the menu for field i of the detail pane.
+func (m *Model) openDetailMenu(i int, ms tea.Mouse) tea.Cmd {
+	e := m.selected()
+	fs := m.detailFields()
+	if e == nil || i < 0 || i >= len(fs) {
+		return nil
+	}
+	f := fs[i]
+	var roles []menuItem
+	if i < detailParsed(e) {
+		if r := synthRole(f.Key); r != parse.RoleNone {
+			roles = m.roleItems(e.RoleKey(r), r)
+		}
+	} else {
+		roles = m.roleItems(f.Key, parse.RoleNone)
+	}
+	return m.openFieldMenuWith(f.Key, f.Value, ms, roles)
+}
+
 func (m *Model) openSideMenu(it sideItem, ms tea.Mouse) tea.Cmd {
 	switch it.kind {
 	case zSidebarValue:
 		return m.openFieldMenu(it.key, it.val, ms)
 	case zSidebarLevel:
-		return m.openFieldMenu("level", it.key, ms)
+		return m.openFieldMenuWith("level", it.key, ms, nil)
 	case zSidebarSource:
 		name := it.key
 		m.menu = &menu{x: ms.X, y: ms.Y, title: name, items: []menuItem{
@@ -135,10 +192,17 @@ func (m *Model) openSideMenu(it sideItem, ms tea.Mouse) tea.Cmd {
 		if m.hasColumn(key) {
 			lbl = "Remove column"
 		}
-		m.menu = &menu{x: ms.X, y: ms.Y, title: key, items: []menuItem{
+		items := []menuItem{
 			{label: lbl, act: func(m *Model) tea.Cmd { m.toggleColumn(key); return nil }},
 			{label: "Only lines that have " + key, act: func(m *Model) tea.Cmd { return m.addTerm("has:" + key) }},
 			{label: "Only lines without " + key, act: func(m *Model) tea.Cmd { return m.addTerm("-has:" + key) }},
+		}
+		m.menu = &menu{x: ms.X, y: ms.Y, title: key, items: append(items, m.roleItems(key, parse.RoleNone)...)}
+	case zSidebarHint:
+		role, key := roleByName(it.val), it.key
+		m.menu = &menu{x: ms.X, y: ms.Y, title: key, items: []menuItem{
+			{label: "Use " + key + " as " + role.String(), act: func(m *Model) tea.Cmd { return m.useHint(role, key) }},
+			{label: "Dismiss this hint", act: func(m *Model) tea.Cmd { m.dismissHint(role, key); return nil }},
 		}}
 	}
 	return nil
@@ -196,11 +260,12 @@ func (m *Model) actions() []action {
 			return nil
 		}},
 		{"cols", "Reset columns to automatic", "", func(m *Model) tea.Cmd {
-			m.columns, m.colsTouched = nil, false
+			m.columns, m.colsTouched, m.colsUser = nil, false, false
 			m.autoColumns()
 			return nil
 		}},
-		{"nocols", "Remove all extra columns", "", func(m *Model) tea.Cmd { m.columns, m.colsTouched = nil, true; return nil }},
+		{"nocols", "Remove all extra columns", "", func(m *Model) tea.Cmd { m.columns, m.colsTouched, m.colsUser = nil, true, true; return nil }},
+		{"roles", "Reset field roles to automatic (level, time, message)", "", func(m *Model) tea.Cmd { return m.resetRoles() }},
 		{"help", "Keyboard & mouse help", "?", func(m *Model) tea.Cmd { m.help = true; return nil }},
 		{"quit", "Quit", "q", func(m *Model) tea.Cmd { m.quitting = true; return tea.Quit }},
 	}
@@ -276,6 +341,7 @@ var helpText = [][2]string{
 	{"click row", "select · opens detail"},
 	{"double-click row", "toggle detail"},
 	{"right-click", "menu: only / hide / column / copy"},
+	{"right-click field", "use it as the level, time or message"},
 	{"click value", "in sidebar or detail → filter on it"},
 	{"click chip", "flip include ⇄ exclude · × removes"},
 	{"drag histogram", "zoom into a time range · click jumps"},
@@ -295,6 +361,8 @@ var helpText = [][2]string{
 	{"z", "reset time zoom · C clear all filters"},
 	{"y", "copy line · ctrl+s save matches"},
 	{"ctrl+p  :", "command palette · q quit"},
+	{"m", "menu for the selected row, field or value"},
+	{"--level-field KEY", "also --time-field, --msg-field (this run)"},
 	{"", ""},
 	{"FILTER LANGUAGE", ""},
 	{"timeout", "text anywhere · \"two words\" · /re.?ex/"},

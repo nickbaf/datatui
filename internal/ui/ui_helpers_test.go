@@ -25,7 +25,16 @@ import (
 func TestMain(m *testing.M) {
 	tickInterval = time.Microsecond
 	clipScreen = false
-	os.Exit(m.Run())
+	// The UI only saves to Options.ConfigPath, but make sure nothing can
+	// reach the user's real config from these tests.
+	dir, err := os.MkdirTemp("", "datatui-ui-*")
+	if err != nil {
+		panic(err)
+	}
+	os.Setenv("DATATUI_CONFIG", dir+"/config.json")
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
 }
 
 // newDirect builds a model with no sources; data is fed straight into the

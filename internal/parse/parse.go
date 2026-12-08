@@ -124,9 +124,10 @@ type Entry struct {
 	HasTime bool  // Time came from the line itself, not arrival time
 	Level   Level
 	Format  Format
-	// Which keys were used for time/level/msg (index into the key lists,
-	// -1 = none) so they are not repeated as fields.
+	// Which keys were used for time/level/msg (index into the key lists of
+	// role table rv, -1 = none) so they are not repeated as fields.
 	tk, lk, mk int8
+	rv         uint8
 }
 
 // JSON returns the JSON object text, or "".
@@ -143,7 +144,7 @@ func (e *Entry) consumed(key string) bool {
 	if e.tk < 0 && e.lk < 0 && e.mk < 0 {
 		return false
 	}
-	kind, i := classify(key)
+	kind, i := tableAt(e.rv).classify(key)
 	switch kind {
 	case keyTime:
 		return i == e.tk
@@ -277,46 +278,10 @@ var (
 	msgKeys   = []string{"msg", "message", "@message", "event", "text", "log", "body", "@m", "@mt"}
 )
 
-const (
-	keyOther = iota
-	keyTime
-	keyLevel
-	keyMsg
-)
-
-type keyInfo struct{ kind, idx int8 }
-
-// keyTable maps the lower-case form of every special key to its list and
-// index, so a key is classified with one lookup.
-var keyTable = func() map[string]keyInfo {
-	m := map[string]keyInfo{}
-	for kind, set := range [...][]string{keyTime: timeKeys, keyLevel: levelKeys, keyMsg: msgKeys} {
-		for i, k := range set {
-			lk := strings.ToLower(k)
-			if _, dup := m[lk]; !dup {
-				m[lk] = keyInfo{int8(kind), int8(i)}
-			}
-		}
-	}
-	return m
-}()
-
-func classify(k string) (int8, int8) {
-	var buf [16]byte
-	b := lower(&buf, k)
-	if len(b) == 0 {
-		return keyOther, -1
-	}
-	if ki, ok := keyTable[string(b)]; ok {
-		return ki.kind, ki.idx
-	}
-	return keyOther, -1
-}
-
 // Parse parses a single line. arrival is used when the line has no timestamp.
 func Parse(raw, source string, arrival time.Time) *Entry {
 	line := strings.TrimRight(raw, "\r\n")
-	e := &Entry{Raw: line, Source: source, Time: arrival, jsonAt: -1, tk: -1, lk: -1, mk: -1}
+	e := &Entry{Raw: line, Source: source, Time: arrival, jsonAt: -1, tk: -1, lk: -1, mk: -1, rv: current.Load().id}
 	trimmed := strings.TrimLeft(line, " \t")
 	lead := len(line) - len(trimmed)
 
@@ -603,10 +568,11 @@ func upperLevel(s string) Level {
 
 // sniff picks out time, level and message while walking the fields.
 func (e *Entry) sniff(k, v string, esc bool) bool {
-	kind, i := classify(k)
+	rt := tableAt(e.rv)
+	kind, i := rt.classify(k)
 	switch kind {
 	case keyTime:
-		if e.tk < 0 {
+		if rt.prefer(kind, i, e.tk) {
 			if esc {
 				v = unescape(v)
 			}
@@ -615,7 +581,7 @@ func (e *Entry) sniff(k, v string, esc bool) bool {
 			}
 		}
 	case keyLevel:
-		if e.lk < 0 {
+		if rt.prefer(kind, i, e.lk) {
 			if esc {
 				v = unescape(v)
 			}
@@ -624,7 +590,7 @@ func (e *Entry) sniff(k, v string, esc bool) bool {
 			}
 		}
 	case keyMsg:
-		if e.mk < 0 {
+		if rt.prefer(kind, i, e.mk) {
 			if esc {
 				v = unescape(v)
 			}

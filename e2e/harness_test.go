@@ -35,6 +35,12 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	binPath = filepath.Join(dir, "datatui")
+	// Never read or write the user's real config: every run of the binary
+	// inherits this (tests that need their own set it per command).
+	if err := os.Setenv("DATATUI_CONFIG", filepath.Join(dir, "config.json")); err != nil {
+		fmt.Fprintln(os.Stderr, "e2e: setenv:", err)
+		os.Exit(1)
+	}
 	build := exec.Command("go", "build", "-ldflags", "-X main.version=e2e-test", "-o", binPath, "..")
 	build.Stdout, build.Stderr = os.Stdout, os.Stderr
 	if err := build.Run(); err != nil {
@@ -75,6 +81,8 @@ type startOpts struct {
 	// splash keeps the startup splash. Off by default (DATATUI_NO_SPLASH=1)
 	// so tests see the app at once.
 	splash bool
+	// env is added to the environment (after the defaults, so it wins).
+	env []string
 }
 
 // start launches the binary with args inside a fixed-size pty.
@@ -95,6 +103,7 @@ func start(t *testing.T, o startOpts, args ...string) *term {
 	} else {
 		cmd.Env = append(cmd.Env, "DATATUI_NO_SPLASH=1")
 	}
+	cmd.Env = append(cmd.Env, o.env...)
 	cmd.Dir = o.dir
 	if cmd.Dir == "" {
 		cmd.Dir = t.TempDir()

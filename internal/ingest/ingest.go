@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -19,16 +20,19 @@ import (
 
 // Pipeline is a source.Sink that feeds a store.
 type Pipeline struct {
-	Store  *store.Store
-	Miner  *patterns.Miner
-	lines  chan source.Line
-	mu     sync.Mutex
-	events []source.Event
-	quit   chan struct{} // closed by Close
-	done   chan struct{} // closed when the loop has exited
-	once   sync.Once
-	active sync.WaitGroup
-	cfg    config
+	Store *store.Store
+	miner atomic.Pointer[patterns.Miner]
+	lines chan source.Line
+	// flushMu is held while a batch is parsed, given patterns and appended,
+	// so a re-parse can swap in its entries and miner between batches.
+	flushMu sync.Mutex
+	mu      sync.Mutex
+	events  []source.Event
+	quit    chan struct{} // closed by Close
+	done    chan struct{} // closed when the loop has exited
+	once    sync.Once
+	active  sync.WaitGroup
+	cfg     config
 }
 
 // config holds tunables; tests shrink them to stay fast.
@@ -49,13 +53,58 @@ func New(st *store.Store, m *patterns.Miner) *Pipeline { return newPipeline(st, 
 
 func newPipeline(st *store.Store, m *patterns.Miner, cfg config) *Pipeline {
 	p := &Pipeline{
-		Store: st, Miner: m, cfg: cfg,
+		Store: st, cfg: cfg,
 		lines: make(chan source.Line, cfg.queue),
 		quit:  make(chan struct{}),
 		done:  make(chan struct{}),
 	}
+	if m != nil {
+		p.miner.Store(m)
+	}
 	go p.loop()
 	return p
+}
+
+// Miner returns the pattern miner that assigns pattern ids to new entries.
+// Reparse replaces it.
+func (p *Pipeline) Miner() *patterns.Miner { return p.miner.Load() }
+
+// Reparse parses every stored line again with the current role keys (see
+// parse.SetRoleKeys), while sources keep appending and readers keep reading
+// snapshots. Pattern ids depend on the message, so the entries are given
+// patterns by a fresh miner, in sequence order, which replaces the old one
+// when the new entries are swapped in. Sequence numbers do not change.
+// progress, if set, is called with the number of lines done and the total.
+// On cancellation nothing changes.
+func (p *Pipeline) Reparse(ctx context.Context, progress func(done, total int)) error {
+	old := p.miner.Load()
+	var fresh *patterns.Miner
+	if old != nil {
+		fresh = old.Fresh()
+	}
+	return p.Store.Rebuild(ctx, store.RebuildOpts{
+		New: func(e *parse.Entry) *parse.Entry { return e.Reparse() },
+		Ordered: func(es []*parse.Entry) {
+			if fresh == nil {
+				return
+			}
+			for _, e := range es {
+				e.Pattern = int32(fresh.Add(patternText(e), e.Time, uint8(e.Level)))
+			}
+		},
+		Progress: progress,
+		Exclusive: func(commit func()) {
+			// No batch is between parsing and appending while this is held,
+			// so nothing parsed with the old roles is appended after the
+			// swap, and new batches get patterns from the new miner.
+			p.flushMu.Lock()
+			defer p.flushMu.Unlock()
+			commit()
+			if fresh != nil {
+				p.miner.Store(fresh)
+			}
+		},
+	})
 }
 
 // Line implements source.Sink. It blocks while the queue is full. After
@@ -188,6 +237,8 @@ func (p *Pipeline) loop() {
 		if len(batch) == 0 && len(pending) == 0 {
 			return
 		}
+		p.flushMu.Lock()
+		defer p.flushMu.Unlock()
 		out := make([]*parse.Entry, len(batch))
 		if len(batch) < 256 {
 			for i, l := range batch {
@@ -220,9 +271,17 @@ func (p *Pipeline) loop() {
 			batch = batch[:0]
 			return
 		}
-		if p.Miner != nil {
+		// Lines held back for reordering may have been parsed before the
+		// role keys changed: parse them again so every appended entry uses
+		// the current roles (a re-parse only catches up on stored lines).
+		for i, e := range out {
+			if !e.RolesCurrent() {
+				out[i] = e.Reparse()
+			}
+		}
+		if mn := p.miner.Load(); mn != nil {
 			for _, e := range out {
-				e.Pattern = int32(p.Miner.Add(patternText(e), e.Time, uint8(e.Level)))
+				e.Pattern = int32(mn.Add(patternText(e), e.Time, uint8(e.Level)))
 			}
 		}
 		p.Store.Append(out)

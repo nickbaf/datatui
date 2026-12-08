@@ -52,6 +52,8 @@ const (
 	zPickerOK
 	zSidebarSplit
 	zDetailSplit
+	zSidebarHint
+	zSidebarHintClose
 )
 
 func (m *Model) hit(x, y int) *zone {
@@ -246,6 +248,10 @@ func (m *Model) tableKey(k tea.KeyPressMsg) tea.Cmd {
 		return m.jumpLevel(1)
 	case "E":
 		return m.jumpLevel(-1)
+	case "m":
+		if m.mode == modeLogs {
+			return m.menuAtZone(m.cursor, zTableRow)
+		}
 	}
 	return nil
 }
@@ -394,6 +400,12 @@ func (m *Model) sidebarKey(k tea.KeyPressMsg) tea.Cmd {
 		if it := sel(); it != nil && it.kind == zSidebarSource {
 			return m.soloSource(it.key)
 		}
+	case "x":
+		if it := sel(); it != nil && it.kind == zSidebarHint {
+			m.dismissHint(roleByName(it.val), it.key)
+		}
+	case "m":
+		return m.menuAtZone(m.sideSel, zSidebarSource, zSidebarLevel, zSidebarField, zSidebarValue, zSidebarHint)
 	}
 	if m.sideSel >= len(items) {
 		m.sideSel = len(items) - 1
@@ -417,8 +429,41 @@ func (m *Model) sideActivate(it sideItem, neg bool) tea.Cmd {
 		m.expanded[it.key] = !m.expanded[it.key]
 	case zSidebarValue:
 		return m.addTerm(fieldTerm(it.key, it.val, neg))
+	case zSidebarHint:
+		if neg {
+			m.dismissHint(roleByName(it.val), it.key)
+			return nil
+		}
+		return m.useHint(roleByName(it.val), it.key)
 	}
 	return nil
+}
+
+// menuAtZone opens the context menu of the zone of kind showing item i, as
+// a right click on it would (keyboard access to the menus).
+func (m *Model) menuAtZone(i int, kinds ...zoneKind) tea.Cmd {
+	m.View() // zones are recorded while rendering
+	for _, k := range kinds {
+		for j := range m.zones {
+			if z := m.zones[j]; z.kind == k && z.i == i {
+				return m.handleZoneClick(&z, tea.Mouse{X: z.x + z.w - 2, Y: z.y, Button: tea.MouseRight}, true)
+			}
+		}
+	}
+	return nil
+}
+
+// detailParsed is how many rows at the top of detailFields show parsed
+// values (level, source, message) rather than fields of the line.
+func detailParsed(e *parse.Entry) int {
+	n := 1
+	if e.Level != parse.LevelNone {
+		n++
+	}
+	if e.Source != "" {
+		n++
+	}
+	return n
 }
 
 func (m *Model) detailFields() []parse.Field {
@@ -472,6 +517,8 @@ func (m *Model) detailKey(k tea.KeyPressMsg) tea.Cmd {
 		if e := m.selected(); e != nil {
 			return m.copyText(e.Raw, "line")
 		}
+	case "m":
+		return m.menuAtZone(m.detailSel, zDetailField)
 	}
 	if m.detailSel >= len(fs) {
 		m.detailSel = len(fs) - 1
@@ -894,7 +941,9 @@ func (m *Model) handleZoneClick(z *zone, ms tea.Mouse, right bool) tea.Cmd {
 		m.drag = dragState{kind: dragSidebar}
 	case zDetailSplit:
 		m.drag = dragState{kind: dragDetail}
-	case zSidebarSource, zSidebarLevel, zSidebarField, zSidebarValue:
+	case zSidebarHintClose:
+		m.dismissHint(roleByName(z.val), z.key)
+	case zSidebarSource, zSidebarLevel, zSidebarField, zSidebarValue, zSidebarHint:
 		m.focus = focusSidebar
 		m.sideSel = z.i
 		it := sideItem{kind: z.kind, key: z.key, val: z.val}
@@ -943,7 +992,7 @@ func (m *Model) handleZoneClick(z *zone, ms tea.Mouse, right bool) tea.Cmd {
 		if z.i < len(fs) {
 			f := fs[z.i]
 			if right || !double {
-				return m.openFieldMenu(f.Key, f.Value, ms)
+				return m.openDetailMenu(z.i, ms)
 			}
 			return m.addTerm(fieldTerm(f.Key, f.Value, false))
 		}

@@ -17,12 +17,13 @@ const chunkBits = 16
 
 // Store is an append-only log store.
 type Store struct {
-	mu      sync.RWMutex
-	chunks  [][]*parse.Entry
-	n       int
-	maxRows int
-	dropped int  // entries evicted from the front
-	bits    uint // log2 of the chunk size
+	mu        sync.RWMutex
+	rebuildMu sync.Mutex // one Rebuild at a time
+	chunks    [][]*parse.Entry
+	n         int
+	maxRows   int
+	dropped   int  // entries evicted from the front
+	bits      uint // log2 of the chunk size
 
 	fields  map[string]*FieldStat
 	order   []string // field keys in first-seen order

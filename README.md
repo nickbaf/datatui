@@ -175,7 +175,38 @@ datatui docker [CONTAINER...]    Docker
 -c CONTAINER      only this container
 --since 10m       how far back to start (0 = all history)
 --tail N          start with the last N lines per container (k8s: 0 = only new lines)
+--level-field K   field(s) that hold the level, comma-separated (e.g. sev,log.sev)
+--time-field K    field(s) that hold the time
+--msg-field K     field(s) that hold the message
 --version         print the version
+```
+
+The `--…-field` flags apply to this run only and are not saved.
+
+## When detection gets it wrong
+
+datatui finds the level, time and message on its own for the usual key names
+(`level`, `severity`, `ts`, `msg`, `message`…). When a log uses something else,
+say `"sev":"E"`, `"when":"…"` or `"text2":"…"`, tell it which field to use:
+
+- **Right-click the field** (in the detail pane, the sidebar or a table cell)
+  and pick *Use as level*, *Use as time* or *Use as message*. Every line is
+  read again in the background, so levels, the histogram, patterns and filters
+  like `level:error` work at once. Pick *Stop using as …* to undo it, or run
+  *Reset field roles to automatic* from the command palette (`ctrl+p`).
+- **Or follow the hint**: when most lines have no level (or time) but a field's
+  values clearly are levels (or times), the sidebar suggests it under LEVELS.
+  Click it to use it, or `×` to dismiss.
+- **Or pass a flag**: `datatui --level-field sev app.log`.
+
+The detail pane shows where each value came from (`level  error  ← sev`).
+Nested keys use dots (`log.sev`) and names match in any case. Choices made in
+the app are remembered in `config.json` in your user config directory
+(`~/.config/datatui` on Linux, `~/Library/Application Support/datatui` on
+macOS), or at the path in `DATATUI_CONFIG`:
+
+```json
+{"roles": {"level": ["sev"], "time": [], "msg": []}}
 ```
 
 ## Built to be robust
