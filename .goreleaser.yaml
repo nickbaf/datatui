@@ -83,13 +83,17 @@ release:
   footer: |
     **Install:** `brew install nickbaf/tap/datatui` · `go install github.com/nickbaf/datatui@{{ .Tag }}` · or download an archive above and check it against `checksums.txt`.
 
-brews:
+# Published as a Homebrew cask (GoReleaser v2.10+ deprecated `brews` for
+# prebuilt binaries). Install stays `brew install nickbaf/tap/datatui`.
+homebrew_casks:
   - name: datatui
+    ids: [default]
+    binaries: [datatui]
     repository:
       owner: nickbaf
       name: homebrew-tap
       token: '{{ index .Env "HOMEBREW_TAP_GITHUB_TOKEN" }}'
-    directory: Formula
+    directory: Casks
     homepage: https://github.com/nickbaf/datatui
     description: Explore JSON logs from Kubernetes, Docker, files or pipes in the terminal
     license: MIT
@@ -97,9 +101,13 @@ brews:
       name: goreleaserbot
       email: bot@goreleaser.com
     commit_msg_template: 'datatui {{ .Tag }}'
-    # Only push the formula when the tap token secret is configured.
+    # Only push the cask when the tap token secret is configured.
     skip_upload: '{{ if index .Env "HOMEBREW_TAP_GITHUB_TOKEN" }}false{{ else }}true{{ end }}'
-    install: |
-      bin.install "datatui"
-    test: |
-      system "#{bin}/datatui", "--version"
+    hooks:
+      post:
+        # The binaries are not signed or notarized, so Gatekeeper would block
+        # the first run. Strip the quarantine flag Homebrew sets on download.
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/datatui"]
+          end

@@ -28,7 +28,7 @@ lines, `-format json|logfmt|mixed`, and `-back` to backdate timestamps.
 | `make test` | All tests with the race detector (`go test -race ./...`) |
 | `make test-short` | Quick tests only (`-short`), for a fast edit loop |
 | `make fuzz` | Run every fuzz target for a short while |
-| `make lint` | `gofmt`, `go vet` and `staticcheck` (CI also runs `golangci-lint`) |
+| `make lint` | `gofmt`, `go vet`, `staticcheck` and `golangci-lint` (pinned, same as CI) |
 | `make e2e` | End-to-end tests that drive the real binary |
 | `make bench` | Benchmarks for parsing, filtering and the store |
 | `make demo` | Launch datatui on generated logs |
@@ -94,7 +94,7 @@ goreleaser release --snapshot --clean   # output in dist/ (git-ignored)
 
 ### Homebrew tap (optional)
 
-The release also generates a Homebrew formula for `nickbaf/homebrew-tap`, so
+The release also generates a Homebrew cask for `nickbaf/homebrew-tap`, so
 users can `brew install nickbaf/tap/datatui`. Pushing to another repository
 needs its own token, so this step is **off unless you set it up**:
 
@@ -105,4 +105,4 @@ needs its own token, so this step is **off unless you set it up**:
    (Settings → Secrets and variables → Actions).
 
 Without the secret the release still succeeds; GoReleaser just skips pushing
-the formula (`skip_upload` in `.goreleaser.yaml`).
+the cask (`skip_upload` in `.goreleaser.yaml`).
