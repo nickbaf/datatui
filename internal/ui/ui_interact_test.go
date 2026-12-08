@@ -821,7 +821,6 @@ func TestDetailPane(t *testing.T) {
 	if !h.m.showDetail {
 		t.Fatal("click did not open detail")
 	}
-	e := h.m.selected()
 	s := h.screen()
 	for _, want := range []string{"DETAIL", "RAW JSON", "\"path\": \"/api/v1/cart\""} {
 		if !strings.Contains(s, want) {
@@ -857,7 +856,7 @@ func TestDetailPane(t *testing.T) {
 	h.m.cursor, h.m.follow = 5, false
 	h.m.focus = focusDetail
 	h.m.detailSel = 0
-	e = h.m.selected()
+	e := h.m.selected()
 	h.press("j")
 	clip, ok := h.collect(keyMsg("y"))
 	f := h.m.detailFields()[1]

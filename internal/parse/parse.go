@@ -497,7 +497,7 @@ func klogHeader(s string, year int) (Level, time.Time, int, bool) {
 	}
 	k++
 	end := strings.IndexByte(s[k:], ']')
-	if end <= 0 || strings.IndexAny(s[k:k+end], " \t") >= 0 {
+	if end <= 0 || strings.ContainsAny(s[k:k+end], " \t") {
 		return LevelNone, time.Time{}, 0, false
 	}
 	n := k + end + 1
@@ -701,7 +701,7 @@ func (l *timeLayout) fits(s string) bool {
 		if c < 0 {
 			return false
 		}
-		if (strings.IndexAny(last[c:], "Zz+-") >= 0) != (l.zone == 1) {
+		if strings.ContainsAny(last[c:], "Zz+-") != (l.zone == 1) {
 			return false
 		}
 	}
@@ -786,7 +786,7 @@ func tryLayout(s string, l *timeLayout) (time.Time, bool) {
 	if !l.alpha && (c < '0' || c > '9') {
 		return time.Time{}, false
 	}
-	if strings.IndexAny(s, "0123456789") < 0 || !l.fits(s) {
+	if !strings.ContainsAny(s, "0123456789") || !l.fits(s) {
 		return time.Time{}, false
 	}
 	var t time.Time

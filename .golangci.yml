@@ -31,8 +31,14 @@ linters:
         - (io.Closer).Close
         - (*os.File).Close
         - (*bufio.Writer).Flush
-    misspell:
-      locale: US
+        # bufio.Writer errors are sticky and reported by Flush, which the
+        # code checks wherever the result matters.
+        - (*bufio.Writer).Write
+        - (*bufio.Writer).WriteByte
+        - (*bufio.Writer).WriteString
+    # No locale: the comments use British spelling; misspell still catches
+    # real typos.
+    misspell: {}
     staticcheck:
       checks:
         - all
@@ -42,6 +48,7 @@ linters:
         - -ST1020 # comment form on exported funcs
         - -ST1021
         - -ST1022
+        - -QF* # quick-fix suggestions (De Morgan, tagged switch): style only
   exclusions:
     generated: lax
     presets:

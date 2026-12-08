@@ -487,11 +487,6 @@ func (p *Picker) geometry(m *Model) (x, y, w, h int) {
 	return
 }
 
-func (p *Picker) listRows(m *Model) int {
-	_, _, _, h := p.geometry(m)
-	return h - 5
-}
-
 func (p *Picker) click(m *Model, ms tea.Mouse) tea.Cmd {
 	z := m.hit(ms.X, ms.Y)
 	if z == nil {

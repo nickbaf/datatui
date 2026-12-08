@@ -23,7 +23,7 @@ func TestFriendlyErr(t *testing.T) {
 		t.Fatalf("friendlyErr = %v", got)
 	}
 	other := errors.New("boom")
-	if friendlyErr(other) != other {
+	if friendlyErr(other) != other { //nolint:errorlint // identity: must be returned unchanged
 		t.Fatal("unrelated error changed")
 	}
 }

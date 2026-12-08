@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"container/heap"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -108,7 +109,7 @@ func (m MergedFiles) Run(parent context.Context, sink Sink) error {
 			}
 			err := ls.readFrom(ctx, br, emit)
 			ls.flush(emit)
-			if err == io.EOF {
+			if errors.Is(err, io.EOF) {
 				err = nil
 			}
 			errs <- err
@@ -143,7 +144,7 @@ func (m MergedFiles) Run(parent context.Context, sink Sink) error {
 	cancel()
 	var first error
 	for range files {
-		if err := <-errs; err != nil && first == nil && err != context.Canceled {
+		if err := <-errs; err != nil && first == nil && !errors.Is(err, context.Canceled) {
 			first = err
 		}
 	}

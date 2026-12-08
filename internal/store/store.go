@@ -47,8 +47,6 @@ type FieldStat struct {
 	MaxLen int
 }
 
-const maxTrackedValues = 500
-
 // New creates a store that keeps at most maxRows entries (0 = unlimited).
 // Eviction drops whole chunks, so up to one chunk more than maxRows may be
 // kept; small limits get small chunks so that overshoot stays small too.

@@ -3,6 +3,7 @@ package source
 import (
 	"bufio"
 	"context"
+	"errors"
 	"io"
 	"strings"
 	"time"
@@ -38,7 +39,7 @@ func (ls *lineSplitter) readFrom(ctx context.Context, r *bufio.Reader, emit func
 			continue
 		}
 		ls.add(chunk)
-		if err == bufio.ErrBufferFull {
+		if errors.Is(err, bufio.ErrBufferFull) {
 			continue
 		}
 		return err
@@ -82,7 +83,7 @@ func readLines(ctx context.Context, r io.Reader, emit func(string)) error {
 	e := func(b []byte) { emit(string(b)) }
 	err := ls.readFrom(ctx, br, e)
 	ls.flush(e)
-	if err == io.EOF {
+	if errors.Is(err, io.EOF) {
 		return nil
 	}
 	return err

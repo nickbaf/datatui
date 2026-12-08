@@ -406,7 +406,7 @@ func (k *K8s) stream(ctx context.Context, cs kubernetes.Interface, ns, pod, cont
 			continue
 		}
 		var last time.Time
-		readLines(ctx, rc, func(text string) {
+		_ = readLines(ctx, rc, func(text string) {
 			at := time.Now()
 			// Strip the RFC3339 timestamp kubelet prepends; use it as arrival.
 			if t, rest, ok := splitTimestamp(text); ok {

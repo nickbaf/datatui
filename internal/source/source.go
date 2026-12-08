@@ -5,6 +5,7 @@ package source
 import (
 	"bufio"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -88,7 +89,7 @@ func (f File) Run(ctx context.Context, sink Sink) error {
 		sink.Line(Line{Text: string(b), Source: name, At: time.Now()})
 	}
 	for {
-		if err := ls.readFrom(ctx, r, emit); err != io.EOF {
+		if err := ls.readFrom(ctx, r, emit); !errors.Is(err, io.EOF) {
 			return err
 		}
 		if !f.Follow {
@@ -112,7 +113,7 @@ func (f File) Run(ctx context.Context, sink Sink) error {
 				continue
 			}
 			// Finish whatever was written to the old file before switching.
-			if err := ls.readFrom(ctx, r, emit); err != io.EOF {
+			if err := ls.readFrom(ctx, r, emit); !errors.Is(err, io.EOF) {
 				nfh.Close()
 				return err
 			}

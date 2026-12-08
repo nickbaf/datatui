@@ -242,7 +242,7 @@ func FuzzFitPlain(f *testing.F) {
 	for _, s := range nastyInputs {
 		f.Add(s, 20)
 	}
-	f.Add("日本語のログ🚀👨‍👩‍👧", 7)
+	f.Add("日本語のログ🚀👨\u200d👩\u200d👧", 7)
 	f.Add(strings.Repeat("x", 5000), 3)
 	f.Add("", 0)
 	f.Fuzz(func(t *testing.T, s string, w int) {
@@ -272,9 +272,9 @@ func TestWideCharacters(t *testing.T) {
 	h := newDirect(t, 140, 40, 0, "")
 	lines := []string{
 		jsonLine(1, "info", "日本語のログメッセージです。とても長いメッセージ。", `,"名前":"山田太郎","city":"東京"`),
-		jsonLine(2, "warn", "emoji 🚀🔥💥 and family 👨‍👩‍👧‍👦 and flags 🇯🇵🇬🇷", `,"mood":"😀😃😄","city":"Αθήνα"`),
+		jsonLine(2, "warn", "emoji 🚀🔥💥 and family 👨\u200d👩\u200d👧\u200d👦 and flags 🇯🇵🇬🇷", `,"mood":"😀😃😄","city":"Αθήνα"`),
 		jsonLine(3, "error", "mixed 中文 English 한국어 العربية", `,"city":"서울"`),
-		"combining é ä zero​width",
+		"combining é ä zero\u200bwidth",
 	}
 	srcs := []string{"日本-pod", "🚀-rocket", "plain"}
 	for i := 0; i < 60; i++ {

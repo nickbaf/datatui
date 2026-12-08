@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -133,7 +134,8 @@ func startNoUI(t *testing.T, args ...string) (stdout, stderr string, code int) {
 		_ = cmd.Process.Kill()
 		t.Fatalf("%v did not exit; stdout=%q stderr=%q", args, out.String(), errb.String())
 	}
-	if ee, ok := err.(*exec.ExitError); ok {
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
 		code = ee.ExitCode()
 	} else if err != nil {
 		t.Fatal(err)

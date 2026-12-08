@@ -451,17 +451,17 @@ func TestRegressHistTinySpan(t *testing.T) {
 }
 
 func TestRegressBidiControlsDropped(t *testing.T) {
-	if got := sanitize("x‮evil‬"); got != "xevil" {
+	if got := sanitize("x\u202eevil\u202c"); got != "xevil" {
 		t.Errorf("sanitize kept bidi controls: %q", got)
 	}
-	for _, r := range "؜‎‏‪‫‬‭‮⁦⁧⁨⁩" {
+	for _, r := range "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069" {
 		if !isControl(r) {
 			t.Errorf("%U not treated as control", r)
 		}
 	}
 	h := newDirect(t, 100, 20, 0, "")
-	h.feedSettle("a", "user=‮nimda‬ login ok")
-	if strings.ContainsAny(h.m.View().Content, "‪‫‬‭‮⁦⁧⁨⁩‎‏؜") {
+	h.feedSettle("a", "user=\u202enimda\u202c login ok")
+	if strings.ContainsAny(h.m.View().Content, "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\u200e\u200f\u061c") {
 		t.Errorf("bidi control characters reached rendered view")
 	}
 }

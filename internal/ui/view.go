@@ -238,7 +238,7 @@ func fitPlain(text string, w int) string {
 		text = text[n:]
 	}
 	// A trailing joiner would glue an emoji onto the next column.
-	text = strings.TrimRight(text, "‍")
+	text = strings.TrimRight(text, "\u200d")
 	sw := ansi.StringWidth(text)
 	if sw > w || (cut && sw == w) {
 		text = truncate(text, w, "…")

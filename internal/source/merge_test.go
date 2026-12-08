@@ -2,6 +2,7 @@ package source
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -112,7 +113,7 @@ func TestMergedFilesCancel(t *testing.T) {
 	go func() { done <- (MergedFiles{Paths: []string{a, b}}).Run(ctx, sink) }()
 	select {
 	case err := <-done:
-		if err != context.Canceled {
+		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("err = %v", err)
 		}
 	case <-time.After(5 * time.Second):

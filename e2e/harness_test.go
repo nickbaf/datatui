@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -30,10 +29,6 @@ const (
 var binPath string
 
 func TestMain(m *testing.M) {
-	if runtime.GOOS == "windows" {
-		fmt.Println("e2e: skipped on windows")
-		os.Exit(0)
-	}
 	dir, err := os.MkdirTemp("", "datatui-e2e-*")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "e2e: tempdir:", err)

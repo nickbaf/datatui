@@ -12,7 +12,6 @@ import (
 
 type menuItem struct {
 	label string
-	hint  string
 	act   func(m *Model) tea.Cmd
 }
 

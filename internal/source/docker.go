@@ -3,6 +3,7 @@ package source
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os/exec"
@@ -37,7 +38,8 @@ var dockerBin = "docker"
 func DockerContainers(ctx context.Context) ([]ContainerInfo, error) {
 	out, err := exec.CommandContext(ctx, dockerBin, "ps", "--format", "{{json .}}").Output()
 	if err != nil {
-		if ee, ok := err.(*exec.ExitError); ok {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
 			return nil, fmt.Errorf("docker ps: %s", strings.TrimSpace(string(ee.Stderr)))
 		}
 		return nil, err
