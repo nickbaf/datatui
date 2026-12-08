@@ -61,7 +61,7 @@ K8S FLAGS
   -l SELECTOR     label selector, e.g. app=api,tier!=cache
   --pod REGEX     only pods whose name matches
   -c CONTAINER    only this container
-  --since 10m     how far back to start (0 = all) · --tail N lines per container
+  --since 10m     how far back to start (0 = all) · --tail N lines per container (k8s: 0 = only new)
 
 Inside the app press ? for help.
 `

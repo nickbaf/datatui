@@ -23,6 +23,12 @@ On macOS: `brew install librsvg imagemagick`.
 Or run both with `make screenshots` (set `PYTHON=/tmp/dtvenv/bin/python` to
 use the virtualenv above).
 
+Stills run datatui with `--no-splash` (and `DATATUI_NO_SPLASH=1`) so they
+show the app straight away. The demo GIF turns the splash back on and opens
+with four frames of it: the logo, then its pixel dissolve into the app.
+Build with `make build VERSION=dev` first so the splash shows a clean version
+line.
+
 The whole run takes about two minutes. Each scene waits for the screen to stop
 changing before it takes the picture, so a slow machine only makes it slower,
 not different.

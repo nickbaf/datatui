@@ -443,7 +443,7 @@ func TestCellMenu(t *testing.T) {
 				if !h.m.hiddenPat[e.Pattern] || len(h.m.matches) != 302-h.countWhere(func(x *parse.Entry) bool { return x.Pattern == e.Pattern }) {
 					t.Fatalf("hide pattern: %d matches", len(h.m.matches))
 				}
-				if !strings.Contains(h.screen(), "1 patterns hidden") {
+				if !strings.Contains(h.screen(), "1 pattern hidden") {
 					t.Fatalf("hidden chip missing")
 				}
 			case 5:
@@ -547,7 +547,7 @@ func TestSidebar(t *testing.T) {
 	if !h.m.hiddenSrc["worker"] || len(h.m.matches) != 151 {
 		t.Fatalf("hide source: %v %d", h.m.hiddenSrc, len(h.m.matches))
 	}
-	if !strings.Contains(h.screen(), "1 sources hidden") {
+	if !strings.Contains(h.screen(), "1 source hidden") {
 		t.Fatal("source chip missing")
 	}
 	z := h.mustZone(zSidebarSource, "worker")

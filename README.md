@@ -1,9 +1,5 @@
 <p align="center">
-  <img src="assets/brand/logo-256.png" width="180" alt="datatui mascot: a cartoon CRT monitor in sneakers inspecting logs with a magnifying glass">
-</p>
-
-<p align="center">
-  <img src="assets/brand/logo-wordmark.svg" width="360" alt="datatui">
+  <img src="assets/brand/logo-wordmark.svg" width="560" alt="datatui: a cartoon CRT monitor in red sneakers inspecting logs with a magnifying glass, next to the word datatui">
 </p>
 
 <p align="center">
@@ -37,8 +33,11 @@ That is the whole setup. No config file, no index, no server. JSON and logfmt
 fields are found automatically, plain text works too, and everything can be
 done with the mouse or the keyboard. Press `?` inside the app for help.
 
+datatui opens with a short logo splash while your logs load. Any key or click
+skips it, and `--no-splash` (or `DATATUI_NO_SPLASH=1`) turns it off.
+
 <p align="center">
-  <img src="assets/demo/demo.gif" alt="Demo: open logs, type a filter, drag to zoom, group into patterns, hide a noisy pattern, open the detail pane">
+  <img src="assets/demo/demo.gif" alt="Demo: the logo splash dissolves into the app, then open logs, type a filter, drag to zoom, group into patterns, hide a noisy pattern, open the detail pane">
 </p>
 
 ## Install
@@ -75,6 +74,13 @@ and the rest are listed in the sidebar with their top values. Click a value to
 filter on it. Right-click to exclude it, add it as a column or copy it. Nested
 JSON is flattened, so `error.type` is just another field.
 
+Plain-text lines get their level and time picked out too, in the common
+shapes: Kubernetes klog headers (`E0102 15:04:05.000000 ...`), Python
+`logging`, Laravel and Apache error-log levels, zap's tab-separated console
+output, Apache and nginx access-log times, and container runtime (CRI)
+prefixes. Serilog's compact JSON keys (`@t`, `@l`, `@m`, `@mt`) are read as
+time, level and message.
+
 <p align="center"><img src="assets/screenshots/menu.png" width="85%" alt="Right-click menu on a field value"></p>
 
 ### A histogram you can drag
@@ -94,7 +100,7 @@ exclude, or its `×` to remove it. Matches are highlighted.
 <p align="center"><img src="assets/screenshots/filter.png" width="85%" alt="Filter chips with highlighted matches"></p>
 <p align="center"><img src="assets/screenshots/autocomplete.png" width="85%" alt="Autocomplete suggesting values for service:"></p>
 
-### 100,000 lines, nine patterns
+### 311,000 lines, nine patterns
 
 Press `p` and similar messages collapse into templates such as
 `connection to <*> failed: timeout after <*>`, with counts.
@@ -167,7 +173,8 @@ datatui docker [CONTAINER...]    Docker
 -l SELECTOR       label selector, e.g. app=api,tier!=cache
 --pod REGEX       only pods whose name matches
 -c CONTAINER      only this container
---since 10m       how far back to start (0 = all) · --tail N lines per container
+--since 10m       how far back to start (0 = all history)
+--tail N          start with the last N lines per container (k8s: 0 = only new lines)
 --version         print the version
 ```
 

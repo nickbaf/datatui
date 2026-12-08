@@ -772,11 +772,11 @@ func (m *Model) renderFilter(l layout) string {
 		any = true
 	}
 	if n := countTrue(m.hiddenPat); n > 0 {
-		chip(fmt.Sprintf("%d patterns hidden", n), true, "pat-hidden", 0)
+		chip(hiddenLabel(n, "pattern"), true, "pat-hidden", 0)
 		any = true
 	}
 	if n := countTrueS(m.hiddenSrc); n > 0 {
-		chip(fmt.Sprintf("%d sources hidden", n), true, "src-hidden", 0)
+		chip(hiddenLabel(n, "source"), true, "src-hidden", 0)
 		any = true
 	}
 	if !any {
@@ -1809,4 +1809,13 @@ func shortSource(s string) string {
 		s = m[1] + "·" + m[2]
 	}
 	return prefix + s
+}
+
+// hiddenLabel is the chip text for n hidden things: "1 pattern hidden",
+// "3 sources hidden".
+func hiddenLabel(n int, noun string) string {
+	if n != 1 {
+		noun += "s"
+	}
+	return fmt.Sprintf("%d %s hidden", n, noun)
 }

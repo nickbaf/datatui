@@ -328,7 +328,10 @@ def gauge_cells(line, cols):
             x2 = x
             while x2 < cols and line[x2].data and line[x2].data in "█" + SHADES:
                 x2 += 1
-            if any(line[i].data in SHADES for i in range(x, x2)):
+            # A meter's filled part is one colour; the splash logo's blocks
+            # carry a per-cell gradient and must stay solid.
+            fills = {line[i].fg for i in range(x, x2) if line[i].data == "█"}
+            if any(line[i].data in SHADES for i in range(x, x2)) and len(fills) <= 1:
                 out.update(range(x, x2))
             x = x2
         else:
@@ -551,8 +554,9 @@ def ensure_data():
 COLS, ROWS = 140, 40
 
 
-def pods_cmd():
-    return f"exec {BIN} *"
+def pods_cmd(splash=False):
+    # Stills skip the startup splash; the demo GIF opens with it.
+    return f"exec {BIN} *" if splash else f"exec {BIN} --no-splash *"
 
 
 def hist_x(t, frac):
@@ -642,7 +646,7 @@ def _filter(t):
     loaded(t)
     run_steps(t, [("key", "/"), ("keys", "level>=warn service:payments,checkout -msg:declined db"),
                   ("settle", 0.6), ("key", "enter"), ("settle", 1.0), ("keys", "kkkkkk"), ("settle", 0.4)])
-    return "datatui — level>=warn service:payments,checkout -msg:declined timeout"
+    return "datatui — level>=warn service:payments,checkout -msg:declined db"
 
 
 @scene("autocomplete")
@@ -704,7 +708,7 @@ def _k8s_reachable():
         return False
 
 
-K8S = dict(cmd=f"exec {BIN} k8s", cwd=None, env={"KUBECONFIG": KUBECONFIG})
+K8S = dict(cmd=f"exec {BIN} k8s --no-splash", cwd=None, env={"KUBECONFIG": KUBECONFIG})
 
 
 @scene("k8s", cols=104, rows=18, **K8S)
@@ -765,13 +769,23 @@ def build_demo(out=os.path.join(DEMO, "demo.gif")):
     pods, _, _ = ensure_data()
     work = tempfile.mkdtemp(prefix="datatui-demo-")
     for _ in range(10):
-        t = Term(pods_cmd(), COLS, ROWS, cwd=pods)
+        t = Term(pods_cmd(splash=True), COLS, ROWS, cwd=pods, env={"DATATUI_NO_SPLASH": ""})
+        r = Recorder(t, work)
         try:
+            # The splash holds the logo for 1.5s, then dissolves over 0.7s.
+            title = "datatui"
+            t.pump(0.9)
+            r.snap(title, 1.3)
+            t.pump(0.75)
+            r.snap(title, 0.12)
+            t.pump(0.2)
+            r.snap(title, 0.12)
+            t.pump(0.2)
+            r.snap(title, 0.12)
             loaded(t)
             break
         except Retry:
             t.close()
-    r = Recorder(t, work)
     try:
         r.snap("1 · open the logs — datatui *   (311k lines, 8 pods)", 1.8)
         run_steps(t, [("hover", hx(t, 36), 2), ("settle", 0.4)])
@@ -815,7 +829,7 @@ def build_demo(out=os.path.join(DEMO, "demo.gif")):
     cmd = ["magick"]
     for png, delay in r.frames:
         cmd += ["-delay", str(delay), png]
-    cmd += ["-loop", "0", "-dither", "None", "-colors", "96", "-layers", "OptimizePlus", out]
+    cmd += ["-loop", "0", "-dither", "None", "-colors", "128", "-layers", "OptimizePlus", out]
     subprocess.run(cmd, check=True)
     shutil.rmtree(work, ignore_errors=True)
     print(f"  demo: {os.path.relpath(out, ROOT)}  ({os.path.getsize(out) / 1e6:.1f} MB, {len(r.frames)} frames)")
