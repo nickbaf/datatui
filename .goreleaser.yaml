@@ -1,0 +1,105 @@
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
+# Docs: https://goreleaser.com
+version: 2
+
+project_name: datatui
+
+before:
+  hooks:
+    - go mod tidy
+
+builds:
+  - id: datatui
+    main: .
+    binary: datatui
+    env:
+      - CGO_ENABLED=0
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{ .Version }}
+    mod_timestamp: '{{ .CommitTimestamp }}'
+
+archives:
+  - id: default
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    name_template: >-
+      {{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}
+    files:
+      - README.md
+      - LICENSE
+      - CHANGELOG.md
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+snapshot:
+  version_template: '{{ incpatch .Version }}-next'
+
+changelog:
+  sort: asc
+  use: github
+  filters:
+    exclude:
+      - '^docs?(\(.*\))?:'
+      - '^test(\(.*\))?:'
+      - '^chore(\(.*\))?:'
+      - '^style(\(.*\))?:'
+      - '^Merge '
+  groups:
+    - title: Features
+      regexp: '^.*?feat(\(.+\))??!?:.+$'
+      order: 0
+    - title: Bug fixes
+      regexp: '^.*?fix(\(.+\))??!?:.+$'
+      order: 1
+    - title: Performance
+      regexp: '^.*?perf(\(.+\))??!?:.+$'
+      order: 2
+    - title: Refactoring
+      regexp: '^.*?refactor(\(.+\))??!?:.+$'
+      order: 3
+    - title: Dependencies
+      regexp: '^.*?(deps|build\(deps\))(\(.+\))??!?:.+$'
+      order: 4
+    - title: CI
+      regexp: '^.*?ci(\(.+\))??!?:.+$'
+      order: 5
+    - title: Other changes
+      order: 999
+
+release:
+  github:
+    owner: nickbaf
+    name: datatui
+  draft: false
+  prerelease: auto
+  footer: |
+    **Install:** `brew install nickbaf/tap/datatui` · `go install github.com/nickbaf/datatui@{{ .Tag }}` · or download an archive above and check it against `checksums.txt`.
+
+brews:
+  - name: datatui
+    repository:
+      owner: nickbaf
+      name: homebrew-tap
+      token: '{{ index .Env "HOMEBREW_TAP_GITHUB_TOKEN" }}'
+    directory: Formula
+    homepage: https://github.com/nickbaf/datatui
+    description: Explore JSON logs from Kubernetes, Docker, files or pipes in the terminal
+    license: MIT
+    commit_author:
+      name: goreleaserbot
+      email: bot@goreleaser.com
+    commit_msg_template: 'datatui {{ .Tag }}'
+    # Only push the formula when the tap token secret is configured.
+    skip_upload: '{{ if index .Env "HOMEBREW_TAP_GITHUB_TOKEN" }}false{{ else }}true{{ end }}'
+    install: |
+      bin.install "datatui"
+    test: |
+      system "#{bin}/datatui", "--version"

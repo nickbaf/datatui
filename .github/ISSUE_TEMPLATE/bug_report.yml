@@ -1,0 +1,72 @@
+name: Bug report
+description: Something in datatui is broken or behaves unexpectedly.
+title: 'bug: '
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report this. The more of the fields below you can fill in, the faster it gets fixed.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you see, and what did you expect to see instead?
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: The exact command you ran, the keys you pressed, and the filter you typed (if any).
+      placeholder: |
+        1. go run ./cmd/loggen -n 1000 | datatui
+        2. Press `/` and type `level>=warn`
+        3. ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: sample
+    attributes:
+      label: Sample log lines
+      description: A few lines that trigger the problem. Please remove anything sensitive.
+      render: text
+
+  - type: dropdown
+    id: source
+    attributes:
+      label: Log source
+      options:
+        - stdin / pipe
+        - file(s)
+        - Kubernetes (datatui k8s)
+        - Docker (datatui docker)
+        - other
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: datatui version
+      description: Output of `datatui --version`.
+      placeholder: datatui 1.0.0
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: OS and terminal
+      placeholder: macOS 15, Ghostty 1.2 / Ubuntu 24.04, Windows Terminal
+    validations:
+      required: true
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else?
+      description: Screenshots, a panic stack trace, terminal size, etc.

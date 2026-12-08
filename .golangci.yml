@@ -1,0 +1,58 @@
+# golangci-lint v2 configuration. Run with `make lint` or `golangci-lint run`.
+version: "2"
+
+run:
+  timeout: 5m
+  tests: true
+
+linters:
+  default: none
+  enable:
+    - bodyclose
+    - copyloopvar
+    - errcheck
+    - errorlint
+    - govet
+    - ineffassign
+    - misspell
+    - nilerr
+    - staticcheck
+    - unconvert
+    - unused
+    - usestdlibvars
+  settings:
+    errcheck:
+      # Writes to a terminal / closing read-only things rarely fail in a way
+      # we can act on; don't force noise at every call site.
+      exclude-functions:
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
+        - (io.Closer).Close
+        - (*os.File).Close
+        - (*bufio.Writer).Flush
+    misspell:
+      locale: US
+    staticcheck:
+      checks:
+        - all
+        - -ST1000 # package comments
+        - -ST1003 # naming (initialisms) — too noisy for existing code
+        - -ST1016 # receiver name consistency
+        - -ST1020 # comment form on exported funcs
+        - -ST1021
+        - -ST1022
+  exclusions:
+    generated: lax
+    presets:
+      - std-error-handling
+    rules:
+      # Tests may ignore errors from setup helpers.
+      - path: _test\.go
+        linters: [errcheck]
+
+formatters:
+  enable:
+    - gofmt
+  exclusions:
+    generated: lax
