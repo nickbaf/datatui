@@ -309,9 +309,15 @@ func (m *Model) filterKey(k tea.KeyPressMsg) tea.Cmd {
 		return nil
 	case "enter":
 		m.suggest = nil
-		m.focus = focusTable
 		m.debounce = 0
-		return m.refilter()
+		m.applyFilter()
+		if m.qErr != "" {
+			// Rejected: stay in the bar, where the error is drawn, and say so.
+			m.flash("filter not applied: "+m.qErr, true)
+			return nil
+		}
+		m.focus = focusTable
+		return m.startFilter()
 	case "tab", "down":
 		if len(m.suggest) > 0 {
 			if k.String() == "tab" {
@@ -625,6 +631,11 @@ func (m *Model) onWheel(ms tea.Mouse) tea.Cmd {
 }
 
 func (m *Model) onMotion(ms tea.Mouse) tea.Cmd {
+	if m.drag.kind != dragNone && ms.Button == tea.MouseNone {
+		// Motion with no button held: the release was lost (let go outside
+		// the window). End the drag instead of resizing or zooming on hover.
+		m.drag = dragState{}
+	}
 	switch m.drag.kind {
 	case dragHist:
 		l := m.layout()
@@ -696,6 +707,15 @@ func (m *Model) onRelease(ms tea.Mouse) tea.Cmd {
 	}
 	from := h.from.Add(time.Duration(a) * h.step)
 	to := h.from.Add(time.Duration(b+1) * h.step)
+	if b >= len(h.total)-1 && h.to.After(to) {
+		to = h.to // the last bar holds everything up to the newest line
+	}
+	// The filter keeps milliseconds: round the start down and the end up so
+	// no line inside the selected bars is left out.
+	from = from.Truncate(time.Millisecond)
+	if t := to.Truncate(time.Millisecond); !t.Equal(to) {
+		to = t.Add(time.Millisecond)
+	}
 	ts := m.removeTimeTerms()
 	ts = append(ts, "time>="+from.Local().Format("2006-01-02T15:04:05.000"), "time<="+to.Local().Format("2006-01-02T15:04:05.000"))
 	m.follow = false
@@ -739,8 +759,22 @@ func (m *Model) onClick(ms tea.Mouse) tea.Cmd {
 	if m.mode == modePicker && m.opts.Picker != nil {
 		return m.opts.Picker.click(m, ms)
 	}
+	// A new press always starts afresh: a drag whose release was lost must
+	// not turn this click into a zoom or resize.
+	m.drag = dragState{}
 	z := m.hit(ms.X, ms.Y)
+	right := ms.Button == tea.MouseRight
 	if m.menu != nil {
+		mn := m.menu
+		if o := mn.origin; o != nil && !right && ms.Y == mn.oy && ms.X >= mn.ox-1 && ms.X <= mn.ox+1 &&
+			time.Since(m.lastClick) < doubleClickTime {
+			// The second half of a double click on what opened this menu
+			// (the menu appears under the pointer): treat it as a double
+			// click on that item, not as a click on the menu.
+			m.menu = nil
+			oz := *o
+			return m.handleZoneClick(&oz, ms, false)
+		}
 		if z != nil && z.kind == zMenuItem {
 			return m.runMenu(z.i)
 		}
@@ -759,25 +793,53 @@ func (m *Model) onClick(ms tea.Mouse) tea.Cmd {
 		m.help = false
 		return nil
 	}
-	right := ms.Button == tea.MouseRight
 	if z == nil {
 		return nil
 	}
+	var pre tea.Cmd
 	if m.focus == focusFilter && z.kind != zFilterInput && z.kind != zSuggest {
 		m.focus = focusTable
 		m.suggest = nil
 		m.debounce = 0
 		if m.filter.String() != m.applied {
-			return tea.Batch(m.refilter(), m.handleZoneClick(z, ms, right))
+			pre = m.refilter()
+			if m.qErr != "" {
+				m.flash("filter not applied: "+m.qErr, true)
+			}
 		}
 	}
-	return m.handleZoneClick(z, ms, right)
+	zc := *z
+	cmd := m.handleZoneClick(&zc, ms, right)
+	if m.menu != nil && !right {
+		// Remember what opened the menu, for a double click (see above).
+		m.menu.origin, m.menu.ox, m.menu.oy = &zc, ms.X, ms.Y
+	}
+	if pre != nil {
+		return tea.Batch(pre, cmd)
+	}
+	return cmd
+}
+
+// doubleClickTime is the longest gap between the two clicks of a double click.
+const doubleClickTime = 400 * time.Millisecond
+
+// registerClick records a click on the item id and reports whether it is
+// the second click of a double click: the same item, soon after. A double
+// click is consumed, so a third click starts over.
+func (m *Model) registerClick(id string, y int) bool {
+	now := time.Now()
+	double := id == m.lastClickID && now.Sub(m.lastClick) < doubleClickTime
+	if double {
+		m.lastClick = time.Time{}
+	} else {
+		m.lastClick = now
+	}
+	m.lastClickID, m.lastClickY = id, y
+	return double
 }
 
 func (m *Model) handleZoneClick(z *zone, ms tea.Mouse, right bool) tea.Cmd {
-	now := time.Now()
-	double := now.Sub(m.lastClick) < 400*time.Millisecond && m.lastClickY == ms.Y
-	m.lastClick, m.lastClickY = now, ms.Y
+	double := m.registerClick(fmt.Sprintf("%d|%s|%s|%d|%v", z.kind, z.key, z.val, z.i, right), ms.Y)
 	switch z.kind {
 	case zLive:
 		m.toggleFollow()
@@ -820,10 +882,10 @@ func (m *Model) handleZoneClick(z *zone, ms tea.Mouse, right bool) tea.Cmd {
 	case zClearAll:
 		return m.clearAll()
 	case zFilterInput:
+		editing := m.focus == focusFilter
 		m.focusFilterBar()
-		pos := ms.X - z.x
-		if pos >= 0 && pos <= len(m.filter.text) {
-			m.filter.pos = pos
+		if editing {
+			m.filter.pos = m.filterPosAt(ms.X - z.x)
 		}
 	case zSuggest:
 		m.suggestSel = z.i

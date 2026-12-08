@@ -503,9 +503,14 @@ func (p *Picker) click(m *Model, ms tea.Mouse) tea.Cmd {
 		if z.i >= len(vis) {
 			return nil
 		}
+		if p.loading {
+			return nil // the list on screen is from the previous step
+		}
 		it := p.items[vis[z.i]]
-		dbl := time.Since(m.lastClick) < 400*time.Millisecond && m.lastClickY == ms.Y
-		m.lastClick, m.lastClickY = time.Now(), ms.Y
+		// The step is part of the identity: a click that confirmed a
+		// single-select step loads a new list, and the second click of that
+		// double click must not count as a double click on the new list.
+		dbl := m.registerClick(fmt.Sprintf("picker|%d|%s|%s|%v", p.step, it.value, it.label, it.header), ms.Y)
 		p.cursor = z.i
 		if p.multi() && !dbl {
 			p.toggle(it)

@@ -21,6 +21,10 @@ type menu struct {
 	title string
 	items []menuItem
 	sel   int
+	// origin is the zone whose left click opened the menu, clicked at
+	// (ox, oy); a quick second click there is a double click on it.
+	origin *zone
+	ox, oy int
 }
 
 func (m *Model) runMenu(i int) tea.Cmd {
@@ -58,7 +62,7 @@ func short(s string, n int) string {
 		return ""
 	}
 	if ansi.StringWidth(s) > n {
-		return ansi.Truncate(s, n, "…")
+		return truncate(s, n, "…")
 	}
 	return s
 }

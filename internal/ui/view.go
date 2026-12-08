@@ -114,9 +114,55 @@ func clipBytes(s string, n int) string {
 }
 
 // isControl reports runes that must never reach the terminal raw: C0
-// controls, DEL, C1 controls and the replacement for invalid UTF-8.
+// controls, DEL, C1 controls, the replacement for invalid UTF-8 and bidi
+// formatting characters.
 func isControl(r rune) bool {
-	return r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) || r == utf8.RuneError || isPrepend(r)
+	return r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) || r == utf8.RuneError || isPrepend(r) || isBidi(r)
+}
+
+// isBidi reports Unicode bidirectional formatting characters (marks,
+// embeddings, overrides and isolates). Terminals that apply bidi would let an
+// untrusted line reorder how its own text (and the cells after it) displays.
+func isBidi(r rune) bool {
+	switch {
+	case r < 0x61c:
+		return false
+	case r == 0x61c, r == 0x200e, r == 0x200f, r >= 0x202a && r <= 0x202e, r >= 0x2066 && r <= 0x2069:
+		return true
+	}
+	return false
+}
+
+// truncate cuts s to at most w cells. ansi.Truncate and ansi.StringWidth do
+// not always agree (an ASCII character followed by U+FE0F, as in keycap
+// emoji, is 1 cell to one and 2 to the other), so re-measure and cut again
+// until the result really fits.
+func truncate(s string, w int, tail string) string {
+	if w <= 0 {
+		return ""
+	}
+	n := w
+	for {
+		t := ansi.Truncate(s, n, tail)
+		tw := ansi.StringWidth(t)
+		if tw <= w {
+			return t
+		}
+		if n <= 0 {
+			return ""
+		}
+		over := tw - w
+		if over < 1 {
+			over = 1
+		}
+		n -= over
+		if n < ansi.StringWidth(tail) {
+			tail = ""
+		}
+		if n < 0 {
+			n = 0
+		}
+	}
 }
 
 // isPrepend reports grapheme "prepend" characters: they glue onto whatever
@@ -195,13 +241,16 @@ func fitPlain(text string, w int) string {
 	text = strings.TrimRight(text, "‍")
 	sw := ansi.StringWidth(text)
 	if sw > w || (cut && sw == w) {
-		text = ansi.Truncate(text, w, "…")
+		text = truncate(text, w, "…")
 		// A wide character cannot be split: pad the cell it leaves.
 		return text + strings.Repeat(" ", w-ansi.StringWidth(text))
 	}
 	if cut {
 		text += "…"
 		sw++
+	}
+	if sw > w {
+		return truncate(text, w, "")
 	}
 	return text + strings.Repeat(" ", w-sw)
 }
@@ -213,7 +262,7 @@ func padStyled(s string, w int, bg color.Color) string {
 	}
 	sw := ansi.StringWidth(s)
 	if sw > w {
-		s = ansi.Truncate(s, w, "")
+		s = truncate(s, w, "")
 		if sw = ansi.StringWidth(s); sw == w {
 			return s
 		}
@@ -225,12 +274,45 @@ func padStyled(s string, w int, bg color.Color) string {
 	return s + seg(st(), strings.Repeat(" ", w-sw), bg)
 }
 
+// foldSameLen lower-cases text rune by rune, keeping every rune's byte
+// length, so byte offsets found in the result are valid in text. Runes whose
+// lower case has a different length (Ⱥ, the Kelvin sign…) are kept as is.
+func foldSameLen(text string) string {
+	ascii := true
+	for i := 0; i < len(text); i++ {
+		if text[i] >= utf8.RuneSelf {
+			ascii = false
+			break
+		}
+	}
+	if ascii {
+		return strings.ToLower(text)
+	}
+	var b strings.Builder
+	b.Grow(len(text))
+	for i := 0; i < len(text); {
+		r, n := utf8.DecodeRuneInString(text[i:])
+		if r == utf8.RuneError && n <= 1 {
+			b.WriteString(text[i : i+n])
+			i += n
+			continue
+		}
+		if lr := unicode.ToLower(r); lr != r && utf8.RuneLen(lr) == n {
+			b.WriteRune(lr)
+		} else {
+			b.WriteString(text[i : i+n])
+		}
+		i += n
+	}
+	return b.String()
+}
+
 // highlight renders plain text (already fitted) with search matches marked.
 func highlight(text string, base lipgloss.Style, bg color.Color, words []string, res []*regexp.Regexp) string {
 	if len(words) == 0 && len(res) == 0 {
 		return seg(base, text, bg)
 	}
-	lower := strings.ToLower(text)
+	lower := foldSameLen(text)
 	type rng struct{ a, b int }
 	var rs []rng
 	for _, w := range words {
@@ -390,24 +472,7 @@ func (m *Model) renderTop() string {
 		b.WriteString(s)
 		x += ansi.StringWidth(s)
 	}
-	put(seg(st().Foreground(cBg).Background(cAccent).Bold(true), " datatui ", nil))
-	put(seg(sText, " ", bg))
-	if m.title != "" {
-		put(seg(sDim, short(m.title, 40)+"  ", bg))
-	}
-	// Tabs.
-	tabs := []string{" Logs ", fmt.Sprintf(" Patterns %s ", humanCount(len(m.patRows)))}
-	for i, t := range tabs {
-		active := (i == 0 && m.mode == modeLogs) || (i == 1 && m.mode == modePatterns)
-		s := seg(sDim, t, bg)
-		if active {
-			s = seg(st().Foreground(cText).Bold(true).Underline(true), t, bg)
-		}
-		m.addZone(zone{x: x, y: 0, w: ansi.StringWidth(t), h: 1, kind: zModeTab, i: i})
-		put(s)
-	}
-
-	// Right side.
+	// Right side first: the title gives way to it on narrow terminals.
 	var live string
 	switch {
 	case m.ended && m.follow:
@@ -429,9 +494,43 @@ func (m *Model) renderTop() string {
 	help := seg(sDim, " ? ", bg)
 	right := rate + live + help
 	rw := ansi.StringWidth(right)
+	tabs := []string{" Logs ", fmt.Sprintf(" Patterns %s ", humanCount(len(m.patRows)))}
+	tabsW := 0
+	for _, t := range tabs {
+		tabsW += ansi.StringWidth(t)
+	}
+
+	put(seg(st().Foreground(cBg).Background(cAccent).Bold(true), " datatui ", nil))
+	put(seg(sText, " ", bg))
+	if m.title != "" {
+		room := m.w - x - tabsW - rw - 1 - 2
+		if room > 40 {
+			room = 40
+		}
+		if room >= 4 {
+			put(seg(sDim, short(m.title, room)+"  ", bg))
+		}
+	}
+	// Tabs.
+	for i, t := range tabs {
+		active := (i == 0 && m.mode == modeLogs) || (i == 1 && m.mode == modePatterns)
+		s := seg(sDim, t, bg)
+		if active {
+			s = seg(st().Foreground(cText).Bold(true).Underline(true), t, bg)
+		}
+		if tw := ansi.StringWidth(t); x < m.w {
+			if x+tw > m.w {
+				tw = m.w - x
+			}
+			m.addZone(zone{x: x, y: 0, w: tw, h: 1, kind: zModeTab, i: i})
+		}
+		put(s)
+	}
 	gap := m.w - x - rw
 	if gap < 1 {
-		gap = 1
+		// No room for the right side: leave it out rather than recording
+		// clickable zones for labels that are cut off.
+		return padStyled(b.String(), m.w, bg)
 	}
 	put(seg(st(), strings.Repeat(" ", gap), bg))
 	liveX := x + ansi.StringWidth(rate)
@@ -592,18 +691,19 @@ func (m *Model) renderFilter(l layout) string {
 		put(seg(st().Foreground(cAccent).Bold(true), icon, bg))
 		txt := m.filter.text
 		start := x
-		for i, r := range txt {
-			if isControl(r) {
-				r = '?'
+		m.scrollFilter(m.w - start)
+		for i := m.filterOff; i < len(txt); i++ {
+			s := string(filterRune(txt[i]))
+			if x+ansi.StringWidth(s) > m.w {
+				break
 			}
-			s := string(r)
 			if i == m.filter.pos {
 				put(st().Foreground(cBg).Background(cText).Render(s))
 			} else {
 				put(seg(sText, s, bg))
 			}
 		}
-		if m.filter.pos >= len(txt) {
+		if m.filter.pos >= len(txt) && x < m.w {
 			put(st().Foreground(cBg).Background(cText).Render(" "))
 		}
 		m.addZone(zone{x: start, y: y, w: m.w - start, h: 1, kind: zFilterInput})
@@ -616,7 +716,13 @@ func (m *Model) renderFilter(l layout) string {
 		}
 		return padStyled(b.String(), m.w, bg)
 	}
-	put(seg(sDim, icon, bg))
+	if m.qErr != "" {
+		// The text in the editor was rejected; the chips show what is in force.
+		icon = " ⚠ "
+		put(seg(levelStyle(parse.LevelError), icon, bg))
+	} else {
+		put(seg(sDim, icon, bg))
+	}
 	m.addZone(zone{x: 0, y: y, w: m.w, h: 1, kind: zFilterInput})
 	chip := func(label string, neg bool, key string, i int) {
 		cbg := cChip
@@ -676,6 +782,78 @@ func (m *Model) renderFilter(l layout) string {
 	return padStyled(b.String(), m.w, bg)
 }
 
+// filterTextX is where the filter text starts while editing (after " ⌕ ").
+const filterTextX = 3
+
+// filterRune is how a rune of the filter text is drawn.
+func filterRune(r rune) rune {
+	if isControl(r) {
+		return '?'
+	}
+	return r
+}
+
+func runeCells(r rune) int { return ansi.StringWidth(string(filterRune(r))) }
+
+func runesCells(rs []rune) int {
+	n := 0
+	for _, r := range rs {
+		n += runeCells(r)
+	}
+	return n
+}
+
+// scrollFilter adjusts filterOff, the first rune shown while editing, so the
+// cursor stays inside avail cells: the view scrolls sideways with it.
+func (m *Model) scrollFilter(avail int) {
+	txt, pos := m.filter.text, m.filter.pos
+	if pos > len(txt) {
+		pos = len(txt)
+	}
+	if m.filterOff > pos {
+		m.filterOff = pos
+	}
+	if m.filterOff < 0 {
+		m.filterOff = 0
+	}
+	cur := 1 // the cursor block past the end
+	if pos < len(txt) {
+		cur = runeCells(txt[pos])
+	}
+	w := runesCells(txt[m.filterOff:pos])
+	for m.filterOff < pos && w+cur > avail {
+		w -= runeCells(txt[m.filterOff])
+		m.filterOff++
+	}
+	// When the text got shorter, show as much of its start as still fits.
+	tail := runesCells(txt[m.filterOff:])
+	if pos >= len(txt) {
+		tail++
+	}
+	for m.filterOff > 0 && tail+runeCells(txt[m.filterOff-1]) <= avail {
+		m.filterOff--
+		tail += runeCells(txt[m.filterOff])
+	}
+}
+
+// filterPosAt maps a cell offset in the filter text (as drawn) to a rune
+// index: wide characters take two cells and the view may be scrolled.
+func (m *Model) filterPosAt(cx int) int {
+	txt := m.filter.text
+	if cx < 0 {
+		return m.filterOff
+	}
+	acc := 0
+	for i := m.filterOff; i < len(txt); i++ {
+		cw := runeCells(txt[i])
+		if cx < acc+cw || (cw == 0 && cx == acc) {
+			return i
+		}
+		acc += cw
+	}
+	return len(txt)
+}
+
 func countTrue(mp map[int32]bool) int {
 	n := 0
 	for _, v := range mp {
@@ -697,7 +875,10 @@ func countTrueS(mp map[string]bool) int {
 }
 
 func (m *Model) renderSuggest(l layout) *lipgloss.Layer {
-	x := 3 + m.filter.wordStart()
+	x := filterTextX
+	if ws := m.filter.wordStart(); ws > m.filterOff {
+		x += runesCells(m.filter.text[m.filterOff:ws])
+	}
 	y := l.filterY + 1
 	w := 10
 	for _, s := range m.suggest {
@@ -1090,8 +1271,8 @@ func (m *Model) renderTable(l layout) []string {
 			if r >= pos && r < pos+thumb {
 				ch = sDim.Render("┃")
 			}
-			line := out[r+1]
-			out[r+1] = ansi.Truncate(line, w-1, "") + ch
+			// Re-pad after cutting: truncation can take more than asked.
+			out[r+1] = padStyled(out[r+1], w-1, nil) + ch
 		}
 	}
 	return out
@@ -1581,7 +1762,7 @@ func fitScreen(content string, w, h int) string {
 	}
 	for i, l := range lines {
 		if ansi.StringWidth(l) > w {
-			lines[i] = ansi.Truncate(l, w, "")
+			lines[i] = truncate(l, w, "")
 		}
 	}
 	for len(lines) < h {

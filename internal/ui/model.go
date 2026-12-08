@@ -75,6 +75,7 @@ type Model struct {
 	matches    []int
 	scanned    int
 	debounce   int
+	filterOff  int // first rune of the filter text shown while editing
 	suggest    []suggestion
 	suggestSel int
 
@@ -87,6 +88,7 @@ type Model struct {
 	hoverRow    int
 	lastClick   time.Time
 	lastClickY  int
+	lastClickID string // what the last click hit (see registerClick)
 
 	// side panels
 	showSidebar  bool
@@ -101,14 +103,17 @@ type Model struct {
 	showHist     bool
 
 	// stats from background job
-	stats      statsMsg
-	statsBusy  bool
-	statsAt    time.Time
-	storeStats store.Stats
-	templates  []string
-	patSel     int
-	patTop     int
-	patRows    []patRow
+	stats        statsMsg
+	statsBusy    bool
+	statsAt      time.Time
+	storeStats   store.Stats
+	storeStatsAt time.Time
+	lastStats    statsKey // inputs of the last stats run (skip when unchanged)
+	templates    []string
+	tmplVer      uint64 // miner version templates was copied at
+	patSel       int
+	patTop       int
+	patRows      []patRow
 
 	// mouse interaction
 	drag      dragState
@@ -158,7 +163,18 @@ type dragState struct {
 	x0, x1 int
 }
 
+// statsKey is everything runStats depends on; when it has not changed the
+// result would be the same, so the run is skipped.
+type statsKey struct {
+	first, end, gen, matches, width int
+	from, to                        time.Time
+}
+
 type tickMsg time.Time
+
+// tickMatchBudget bounds how long one tick spends matching new lines on the
+// UI goroutine; the rest is picked up by the following ticks.
+var tickMatchBudget = 8 * time.Millisecond
 
 // tickInterval is how often the UI polls the store (a var so tests can speed it up).
 var tickInterval = 33 * time.Millisecond
@@ -359,12 +375,20 @@ func (m *Model) onTick() tea.Cmd {
 		if end-m.scanned > 300_000 {
 			end = m.scanned + 300_000
 		}
-		for s := m.scanned; s < end; s++ {
+		// The line cap alone does not bound the time (text filters on big
+		// lines are slow), so also stop when the time budget is spent.
+		start := time.Now()
+		s := m.scanned
+		for ; s < end; s++ {
 			if m.pred.match(v.At(s)) {
 				m.matches = append(m.matches, s)
 			}
+			if s&255 == 255 && time.Since(start) > tickMatchBudget {
+				s++
+				break
+			}
 		}
-		m.scanned = end
+		m.scanned = s
 	}
 
 	if m.follow {
@@ -403,14 +427,29 @@ func (m *Model) onTick() tea.Cmd {
 	}
 
 	// Background stats about every 300ms.
+	// Background stats about every 300ms, but only when something they depend
+	// on changed: an idle session with millions of lines must not keep
+	// recomputing the same result.
 	if !m.statsBusy && time.Since(m.statsAt) > 300*time.Millisecond && !m.filtering {
-		m.statsBusy = true
-		m.storeStats = m.st.Stats()
 		from, to := m.timeBounds()
-		cmds = append(cmds, runStats(m.gen, v, m.matches, m.histWidth(), from, to))
-		if len(m.templates) < m.miner.Len() {
-			m.templates = m.miner.Templates()
+		key := statsKey{first: v.First, end: v.End, gen: m.gen, matches: len(m.matches), width: m.histWidth(), from: from, to: to}
+		if key != m.lastStats {
+			m.lastStats = key
+			m.statsBusy = true
+			m.keepSideSel(func() { m.storeStats = m.st.Stats() })
+			cmds = append(cmds, runStats(m.gen, v, m.matches, key.width, from, to))
+			// The miner also generalises existing templates in place, so
+			// compare versions rather than the number of clusters.
+			if ver := m.miner.Version(); ver != m.tmplVer || len(m.templates) < m.miner.Len() {
+				m.templates, m.tmplVer = m.miner.Templates(), ver
+			}
+			m.storeStatsAt = time.Now()
 		}
+	}
+	if time.Since(m.storeStatsAt) > time.Second {
+		// Nothing to recompute, but keep the rate in the top bar fresh.
+		m.keepSideSel(func() { m.storeStats = m.st.Stats() })
+		m.storeStatsAt = time.Now()
 	}
 	cmds = append(cmds, tick())
 	return tea.Batch(cmds...)
@@ -717,9 +756,11 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.statsBusy = false
 		m.statsAt = time.Now()
 		if msg.gen == m.gen {
-			m.stats = msg
+			m.keepSideSel(func() { m.stats = msg })
 			m.autoColumns()
 			m.buildPatRows()
+		} else {
+			m.lastStats = statsKey{} // the result was dropped: run again
 		}
 		return m, nil
 	case toastMsg:
@@ -753,7 +794,46 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// keepSideSel runs change (which alters what the sidebar lists) and then
+// moves the sidebar selection so it stays on the same item: rows above it
+// come and go as sources appear and field statistics change.
+func (m *Model) keepSideSel(change func()) {
+	before := m.buildSidebar()
+	if m.sideSel < 0 || m.sideSel >= len(before) {
+		change()
+		return
+	}
+	want := before[m.sideSel]
+	change()
+	after := m.buildSidebar()
+	if m.sideSel < len(after) && sameSideItem(after[m.sideSel], want) {
+		return
+	}
+	for i, it := range after {
+		if sameSideItem(it, want) {
+			m.sideSel = i
+			return
+		}
+	}
+	if m.sideSel >= len(after) {
+		m.sideSel = len(after) - 1
+	}
+	if m.sideSel < 0 {
+		m.sideSel = 0
+	}
+}
+
+func sameSideItem(a, b sideItem) bool {
+	return a.kind == b.kind && a.key == b.key && a.val == b.val && a.header == b.header && (!a.header || a.label == b.label)
+}
+
 func (m *Model) buildPatRows() {
+	// Rows are re-sorted by count on every refresh: keep the selection on
+	// the same pattern, not on the same position.
+	selID, hadSel := int32(0), false
+	if m.patSel >= 0 && m.patSel < len(m.patRows) {
+		selID, hadSel = m.patRows[m.patSel].id, true
+	}
 	rows := m.patRows[:0]
 	for id, c := range m.stats.patterns {
 		t := ""
@@ -779,6 +859,14 @@ func (m *Model) buildPatRows() {
 		return rows[i].id < rows[j].id
 	})
 	m.patRows = rows
+	if hadSel {
+		for i, r := range rows {
+			if r.id == selID {
+				m.patSel = i
+				break
+			}
+		}
+	}
 	if m.patSel >= len(rows) {
 		m.patSel = len(rows) - 1
 	}

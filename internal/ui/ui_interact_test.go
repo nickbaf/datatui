@@ -1211,8 +1211,8 @@ func TestFilterEditing(t *testing.T) {
 	if h.m.qErr == "" || h.m.applied != "level:error" || len(h.m.matches) != 31 {
 		t.Fatalf("bad query: err %q applied %q", h.m.qErr, h.m.applied)
 	}
-	h.press("/")
-	if !strings.Contains(h.screen(), "⚠") {
+	// The bar keeps focus so the error stays visible.
+	if h.m.focus != focusFilter || !strings.Contains(h.screen(), "⚠") {
 		t.Fatal("error not shown in filter bar")
 	}
 	// Live filtering while typing (debounced by ticks).
