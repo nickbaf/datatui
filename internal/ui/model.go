@@ -1,0 +1,769 @@
+// Package ui is the Bubble Tea interface.
+package ui
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"sort"
+	"strings"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/nickbaf/datatui/internal/ingest"
+	"github.com/nickbaf/datatui/internal/parse"
+	"github.com/nickbaf/datatui/internal/patterns"
+	"github.com/nickbaf/datatui/internal/query"
+	"github.com/nickbaf/datatui/internal/source"
+	"github.com/nickbaf/datatui/internal/store"
+)
+
+type focus int
+
+const (
+	focusTable focus = iota
+	focusFilter
+	focusSidebar
+	focusDetail
+)
+
+type mode int
+
+const (
+	modeLogs mode = iota
+	modePatterns
+	modePicker
+)
+
+// Options configure the UI.
+type Options struct {
+	Title       string // shown in the top bar (e.g. "k8s prod/payments")
+	Filter      string // initial filter
+	Picker      *Picker
+	Sources     []source.Source
+	SourcesDone <-chan struct{}
+}
+
+// Model is the root Bubble Tea model.
+type Model struct {
+	ctx   context.Context
+	opts  Options
+	st    *store.Store
+	miner *patterns.Miner
+	pipe  *ingest.Pipeline
+	w, h  int
+	mode  mode
+	focus focus
+	title string
+	ended bool // all sources finished
+
+	// filtering
+	filter     editor
+	applied    string
+	query      *query.Query
+	qErr       string
+	hiddenSrc  map[string]bool
+	hiddenPat  map[int32]bool
+	onlyPat    map[int32]bool
+	pred       *predicate
+	gen        int
+	filtering  bool
+	filterTook time.Duration
+	matches    []int
+	scanned    int
+	debounce   int
+	suggest    []suggestion
+	suggestSel int
+
+	// table
+	cursor      int
+	top         int
+	follow      bool
+	columns     []string
+	colsTouched bool
+	hoverRow    int
+	lastClick   time.Time
+	lastClickY  int
+
+	// side panels
+	showSidebar  bool
+	sidebarW     int
+	sideScroll   int
+	sideSel      int
+	expanded     map[string]bool
+	showDetail   bool
+	detailW      int
+	detailSel    int
+	detailScroll int
+	showHist     bool
+
+	// stats from background job
+	stats      statsMsg
+	statsBusy  bool
+	statsAt    time.Time
+	storeStats store.Stats
+	templates  []string
+	patSel     int
+	patTop     int
+	patRows    []patRow
+
+	// mouse interaction
+	drag      dragState
+	histHover int
+
+	// overlays
+	menu     *menu
+	palette  *palette
+	help     bool
+	toast    string
+	toastAt  time.Time
+	toastErr bool
+	events   []source.Event
+
+	zones    []zone
+	quitting bool
+	total    int // lines ingested so far (updated every tick)
+}
+
+type patRow struct {
+	id    int32
+	tmpl  string
+	count int
+}
+
+type dragKind int
+
+const (
+	dragNone dragKind = iota
+	dragHist
+	dragSidebar
+	dragDetail
+)
+
+type dragState struct {
+	kind   dragKind
+	x0, x1 int
+}
+
+type tickMsg time.Time
+
+func tick() tea.Cmd {
+	return tea.Tick(33*time.Millisecond, func(t time.Time) tea.Msg { return tickMsg(t) })
+}
+
+// New creates the model.
+func New(ctx context.Context, st *store.Store, miner *patterns.Miner, pipe *ingest.Pipeline, opts Options) *Model {
+	m := &Model{
+		ctx: ctx, opts: opts, st: st, miner: miner, pipe: pipe,
+		follow: true, showSidebar: true, sidebarW: 30, detailW: 56, showHist: true,
+		hiddenSrc: map[string]bool{}, hiddenPat: map[int32]bool{}, onlyPat: map[int32]bool{},
+		expanded: map[string]bool{}, title: opts.Title, hoverRow: -1, histHover: -1,
+	}
+	m.filter.Set(opts.Filter)
+	m.applyFilter()
+	if opts.Picker != nil {
+		m.mode = modePicker
+	}
+	return m
+}
+
+func (m *Model) Init() tea.Cmd {
+	cmds := []tea.Cmd{tick(), m.startFilter()}
+	if m.opts.Picker != nil {
+		cmds = append(cmds, m.opts.Picker.init())
+	}
+	if len(m.opts.Sources) > 0 {
+		m.startSources(m.opts.Sources...)
+	}
+	return tea.Batch(cmds...)
+}
+
+func (m *Model) startSources(srcs ...source.Source) {
+	done := m.pipe.Start(m.ctx, srcs...)
+	m.opts.SourcesDone = done
+}
+
+// ---------- filtering ----------
+
+func (m *Model) buildPred() *predicate {
+	cp := func(src map[int32]bool) map[int32]bool {
+		out := make(map[int32]bool, len(src))
+		for k, v := range src {
+			if v {
+				out[k] = true
+			}
+		}
+		return out
+	}
+	hs := map[string]bool{}
+	for k, v := range m.hiddenSrc {
+		if v {
+			hs[k] = true
+		}
+	}
+	return &predicate{q: m.query, hiddenSrc: hs, hiddenPat: cp(m.hiddenPat), onlyPat: cp(m.onlyPat)}
+}
+
+// applyFilter parses the editor text into a query.
+func (m *Model) applyFilter() {
+	txt := strings.TrimSpace(m.filter.String())
+	q, err := query.Parse(txt)
+	if err != nil {
+		m.qErr = err.Error()
+		return
+	}
+	m.qErr = ""
+	m.query = q
+	m.applied = txt
+}
+
+// startFilter rebuilds the predicate and rescans everything in the background.
+func (m *Model) startFilter() tea.Cmd {
+	m.pred = m.buildPred()
+	m.gen++
+	m.filtering = true
+	v := m.st.Snapshot()
+	return runFilter(m.gen, v, m.pred)
+}
+
+func (m *Model) refilter() tea.Cmd {
+	m.applyFilter()
+	return m.startFilter()
+}
+
+// setFilterText replaces the whole filter and refilters.
+func (m *Model) setFilterText(s string) tea.Cmd {
+	m.filter.Set(strings.TrimSpace(s))
+	return m.refilter()
+}
+
+// terms returns the raw tokens of the applied filter.
+func (m *Model) terms() []string {
+	if m.query == nil {
+		return nil
+	}
+	out := make([]string, len(m.query.Terms))
+	for i, t := range m.query.Terms {
+		out[i] = t.Raw
+	}
+	return out
+}
+
+// addTerm adds a filter term, replacing a conflicting one for the same key.
+func (m *Model) addTerm(term string) tea.Cmd {
+	ts := m.terms()
+	for _, t := range ts {
+		if t == term {
+			return nil
+		}
+	}
+	// Replace the opposite polarity of the same term.
+	opp := "-" + term
+	if strings.HasPrefix(term, "-") {
+		opp = term[1:]
+	}
+	out := ts[:0:0]
+	for _, t := range ts {
+		if t != opp {
+			out = append(out, t)
+		}
+	}
+	out = append(out, term)
+	m.flash(fmt.Sprintf("filter + %s", term), false)
+	return m.setFilterText(strings.Join(out, " "))
+}
+
+func (m *Model) removeTerm(i int) tea.Cmd {
+	ts := m.terms()
+	if i < 0 || i >= len(ts) {
+		return nil
+	}
+	ts = append(ts[:i], ts[i+1:]...)
+	return m.setFilterText(strings.Join(ts, " "))
+}
+
+func (m *Model) removeTimeTerms() []string {
+	var out []string
+	for _, t := range m.terms() {
+		if !strings.HasPrefix(t, "time>") && !strings.HasPrefix(t, "time<") {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+func fieldTerm(key, val string, neg bool) string {
+	t := key + "=" + query.Quote(val)
+	if key == "level" {
+		t = "level:" + val
+	}
+	if neg {
+		t = "-" + t
+	}
+	return t
+}
+
+func (m *Model) clearAll() tea.Cmd {
+	m.hiddenSrc = map[string]bool{}
+	m.hiddenPat = map[int32]bool{}
+	m.onlyPat = map[int32]bool{}
+	m.flash("filters cleared", false)
+	return m.setFilterText("")
+}
+
+// ---------- ingest tick ----------
+
+func (m *Model) onTick() tea.Cmd {
+	var cmds []tea.Cmd
+	v := m.st.Snapshot()
+	m.total = v.End
+	// Evicted entries: drop from the front.
+	if len(m.matches) > 0 && m.matches[0] < v.First {
+		k := sort.SearchInts(m.matches, v.First)
+		m.matches = m.matches[k:]
+		m.cursor -= k
+		m.top -= k
+		if m.cursor < 0 {
+			m.cursor = 0
+		}
+		if m.top < 0 {
+			m.top = 0
+		}
+	}
+	if m.scanned < v.First {
+		m.scanned = v.First
+	}
+	if !m.filtering && m.pred != nil {
+		end := v.End
+		if end-m.scanned > 300_000 {
+			end = m.scanned + 300_000
+		}
+		for s := m.scanned; s < end; s++ {
+			if m.pred.match(v.At(s)) {
+				m.matches = append(m.matches, s)
+			}
+		}
+		m.scanned = end
+	}
+
+	if m.follow {
+		m.cursor = len(m.matches) - 1
+		if m.cursor < 0 {
+			m.cursor = 0
+		}
+	}
+	m.clampScroll()
+
+	// Debounced live filter while typing.
+	if m.debounce > 0 {
+		m.debounce--
+		if m.debounce == 0 {
+			if c := m.refilter(); c != nil {
+				cmds = append(cmds, c)
+			}
+		}
+	}
+
+	for _, e := range m.pipe.Events() {
+		m.events = append(m.events, e)
+		if e.Err {
+			m.flash(e.Source+": "+e.Text, true)
+		}
+	}
+	if len(m.events) > 100 {
+		m.events = m.events[len(m.events)-100:]
+	}
+	if !m.ended && m.opts.SourcesDone != nil {
+		select {
+		case <-m.opts.SourcesDone:
+			m.ended = true
+		default:
+		}
+	}
+
+	// Background stats about every 300ms.
+	if !m.statsBusy && time.Since(m.statsAt) > 300*time.Millisecond && !m.filtering {
+		m.statsBusy = true
+		m.storeStats = m.st.Stats()
+		from, to := m.timeBounds()
+		cmds = append(cmds, runStats(m.gen, v, m.matches, m.histWidth(), from, to))
+		if len(m.templates) < m.miner.Len() {
+			m.templates = m.miner.Templates()
+		}
+	}
+	cmds = append(cmds, tick())
+	return tea.Batch(cmds...)
+}
+
+// timeBounds returns the explicit time window from the filter, if any.
+func (m *Model) timeBounds() (from, to time.Time) {
+	if m.query == nil {
+		return
+	}
+	for _, t := range m.query.Terms {
+		if t.Key != "time" || t.Neg || len(t.Values) == 0 {
+			continue
+		}
+		tm, ok := parseTermTime(t.Values[0])
+		if !ok {
+			continue
+		}
+		switch t.Op {
+		case query.OpGE, query.OpGT:
+			from = tm
+		case query.OpLE, query.OpLT:
+			to = tm
+		}
+	}
+	if from.IsZero() || to.IsZero() {
+		return time.Time{}, time.Time{}
+	}
+	return
+}
+
+func parseTermTime(s string) (time.Time, bool) {
+	for _, l := range []string{time.RFC3339Nano, "2006-01-02T15:04:05", "2006-01-02 15:04:05"} {
+		if t, err := time.ParseInLocation(l, s, time.Local); err == nil {
+			return t, true
+		}
+	}
+	return time.Time{}, false
+}
+
+func (m *Model) flash(s string, isErr bool) {
+	m.toast, m.toastAt, m.toastErr = s, time.Now(), isErr
+}
+
+// ---------- selection & scrolling ----------
+
+func (m *Model) tableRows() int {
+	l := m.layout()
+	return l.tableH - 1
+}
+
+func (m *Model) clampScroll() {
+	n := len(m.matches)
+	if m.cursor >= n {
+		m.cursor = n - 1
+	}
+	if m.cursor < 0 {
+		m.cursor = 0
+	}
+	rows := m.tableRows()
+	if rows < 1 {
+		rows = 1
+	}
+	if m.cursor < m.top {
+		m.top = m.cursor
+	}
+	if m.cursor >= m.top+rows {
+		m.top = m.cursor - rows + 1
+	}
+	if m.top > n-rows {
+		m.top = n - rows
+	}
+	if m.top < 0 {
+		m.top = 0
+	}
+}
+
+func (m *Model) moveCursor(d int) {
+	m.cursor += d
+	if d < 0 {
+		m.follow = false
+	}
+	if m.cursor >= len(m.matches)-1 && d > 0 {
+		m.cursor = len(m.matches) - 1
+	}
+	m.detailSel, m.detailScroll = 0, 0
+	m.clampScroll()
+}
+
+func (m *Model) scroll(d int) {
+	rows := m.tableRows()
+	n := len(m.matches)
+	m.top += d
+	if m.top > n-rows {
+		m.top = n - rows
+	}
+	if m.top < 0 {
+		m.top = 0
+	}
+	if d < 0 {
+		m.follow = false
+	}
+	// Keep cursor inside the viewport.
+	if m.cursor < m.top {
+		m.cursor = m.top
+	}
+	if m.cursor >= m.top+rows {
+		m.cursor = m.top + rows - 1
+	}
+	if m.top >= n-rows && d > 0 && m.cursor >= n-1 {
+		m.follow = true
+	}
+}
+
+func (m *Model) selected() *parse.Entry {
+	if m.cursor < 0 || m.cursor >= len(m.matches) {
+		return nil
+	}
+	return m.st.Snapshot().At(m.matches[m.cursor])
+}
+
+func (m *Model) goEnd() {
+	m.cursor = len(m.matches) - 1
+	m.follow = true
+	m.clampScroll()
+}
+
+func (m *Model) toggleFollow() {
+	if m.follow {
+		m.follow = false
+	} else {
+		m.goEnd()
+	}
+}
+
+// keepPosition re-finds the selected entry after a refilter.
+func (m *Model) keepPosition(prevSeq int) {
+	if m.follow || prevSeq < 0 {
+		m.cursor = len(m.matches) - 1
+	} else {
+		m.cursor = sort.SearchInts(m.matches, prevSeq)
+	}
+	m.top = m.cursor - m.tableRows()/2
+	m.clampScroll()
+}
+
+// ---------- columns ----------
+
+func (m *Model) toggleColumn(key string) {
+	m.colsTouched = true
+	for i, c := range m.columns {
+		if c == key {
+			m.columns = append(m.columns[:i], m.columns[i+1:]...)
+			m.flash("column − "+key, false)
+			return
+		}
+	}
+	m.columns = append(m.columns, key)
+	m.flash("column + "+key, false)
+}
+
+func (m *Model) hasColumn(key string) bool {
+	for _, c := range m.columns {
+		if c == key {
+			return true
+		}
+	}
+	return false
+}
+
+// autoColumns picks a few short, low-cardinality fields as columns,
+// leaving the message column enough room.
+func (m *Model) autoColumns() {
+	if m.colsTouched || m.stats.sampled < 50 || len(m.columns) > 0 {
+		return
+	}
+	budget := m.w - m.sidebarW - 12 - 4 - 50 // time, level, message
+	if len(m.storeStats.Sources) > 1 {
+		budget -= 23
+	}
+	for _, f := range m.stats.fields {
+		if len(m.columns) >= 4 {
+			break
+		}
+		k := strings.ToLower(f.Key)
+		idLike := strings.HasSuffix(k, "id") && k != "user_id" || strings.Contains(k, "trace") ||
+			strings.Contains(k, "span") || strings.Contains(k, "stack") || strings.Contains(k, "caller")
+		if idLike || f.MaxLen > 28 || f.MaxLen == 0 {
+			continue
+		}
+		if float64(f.Present) < 0.6*float64(f.Sample) {
+			continue
+		}
+		// Mostly-unique values (ids, hashes) make poor columns.
+		if !f.Number && f.Distinct > 200 && f.Distinct*2 > f.Present {
+			continue
+		}
+		w := f.MaxLen
+		if n := len(f.Key); n > w {
+			w = n
+		}
+		if budget-w-1 < 0 {
+			break
+		}
+		budget -= w + 1
+		m.columns = append(m.columns, f.Key)
+	}
+	m.colsTouched = true
+}
+
+// ---------- export ----------
+
+func (m *Model) export() tea.Cmd {
+	v := m.st.Snapshot()
+	seqs := m.matches
+	name := fmt.Sprintf("datatui-%s.log", time.Now().Format("20060102-150405"))
+	return func() tea.Msg {
+		f, err := os.Create(name)
+		if err != nil {
+			return toastMsg{err.Error(), true}
+		}
+		defer f.Close()
+		for _, s := range seqs {
+			if e := v.At(s); e != nil {
+				f.WriteString(e.Raw)
+				f.WriteString("\n")
+			}
+		}
+		return toastMsg{fmt.Sprintf("saved %d lines to %s", len(seqs), name), false}
+	}
+}
+
+type toastMsg struct {
+	text string
+	err  bool
+}
+
+// ---------- update ----------
+
+func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.w, m.h = msg.Width, msg.Height
+		if m.detailW > m.w/2 {
+			m.detailW = m.w / 2
+		}
+		m.clampScroll()
+		return m, nil
+	case tickMsg:
+		return m, m.onTick()
+	case filterDoneMsg:
+		if msg.gen != m.gen {
+			return m, nil
+		}
+		prev := -1
+		if m.cursor >= 0 && m.cursor < len(m.matches) {
+			prev = m.matches[m.cursor]
+		}
+		m.matches, m.scanned, m.filtering, m.filterTook = msg.seqs, msg.end, false, msg.took
+		m.keepPosition(prev)
+		m.statsAt = time.Time{}
+		return m, nil
+	case statsMsg:
+		m.statsBusy = false
+		m.statsAt = time.Now()
+		if msg.gen == m.gen {
+			m.stats = msg
+			m.autoColumns()
+			m.buildPatRows()
+		}
+		return m, nil
+	case toastMsg:
+		m.flash(msg.text, msg.err)
+		return m, nil
+	case pickerMsg:
+		if m.opts.Picker != nil {
+			return m, m.opts.Picker.update(m, msg)
+		}
+		return m, nil
+	case tea.PasteMsg:
+		if m.focus == focusFilter {
+			m.filter.insert(strings.ReplaceAll(msg.Content, "\n", " "))
+			m.debounce = 5
+			m.updateSuggest()
+		} else if m.mode == modePicker && m.opts.Picker != nil {
+			m.opts.Picker.filter.insert(msg.Content)
+		}
+		return m, nil
+	case tea.KeyPressMsg:
+		return m, m.onKey(msg)
+	case tea.MouseClickMsg:
+		return m, m.onClick(tea.Mouse(msg))
+	case tea.MouseReleaseMsg:
+		return m, m.onRelease(tea.Mouse(msg))
+	case tea.MouseMotionMsg:
+		return m, m.onMotion(tea.Mouse(msg))
+	case tea.MouseWheelMsg:
+		return m, m.onWheel(tea.Mouse(msg))
+	}
+	return m, nil
+}
+
+func (m *Model) buildPatRows() {
+	rows := m.patRows[:0]
+	for id, c := range m.stats.patterns {
+		t := ""
+		if int(id) < len(m.templates) {
+			t = m.templates[id]
+		}
+		rows = append(rows, patRow{id: id, tmpl: t, count: c})
+	}
+	// Hidden patterns still appear (dimmed) so they can be restored.
+	for id := range m.hiddenPat {
+		if _, ok := m.stats.patterns[id]; !ok && m.hiddenPat[id] {
+			t := ""
+			if int(id) < len(m.templates) {
+				t = m.templates[id]
+			}
+			rows = append(rows, patRow{id: id, tmpl: t, count: 0})
+		}
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		if rows[i].count != rows[j].count {
+			return rows[i].count > rows[j].count
+		}
+		return rows[i].id < rows[j].id
+	})
+	m.patRows = rows
+	if m.patSel >= len(rows) {
+		m.patSel = len(rows) - 1
+	}
+	if m.patSel < 0 {
+		m.patSel = 0
+	}
+}
+
+func (m *Model) togglePatternHidden(id int32) tea.Cmd {
+	if m.hiddenPat[id] {
+		delete(m.hiddenPat, id)
+		m.flash("pattern shown again", false)
+	} else {
+		m.hiddenPat[id] = true
+		delete(m.onlyPat, id)
+		m.flash("pattern hidden as noise", false)
+	}
+	return m.startFilter()
+}
+
+func (m *Model) onlyPattern(id int32) tea.Cmd {
+	m.onlyPat = map[int32]bool{id: true}
+	delete(m.hiddenPat, id)
+	m.mode = modeLogs
+	m.follow = false
+	m.flash("showing one pattern — esc or click × to undo", false)
+	return m.startFilter()
+}
+
+func (m *Model) toggleSource(name string) tea.Cmd {
+	m.hiddenSrc[name] = !m.hiddenSrc[name]
+	return m.startFilter()
+}
+
+func (m *Model) soloSource(name string) tea.Cmd {
+	m.hiddenSrc = map[string]bool{}
+	for _, s := range m.storeStats.Sources {
+		if s.Name != name {
+			m.hiddenSrc[s.Name] = true
+		}
+	}
+	return m.startFilter()
+}
+
+func (m *Model) copyText(s, what string) tea.Cmd {
+	m.flash("copied "+what, false)
+	return tea.SetClipboard(s)
+}

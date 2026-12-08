@@ -1,0 +1,173 @@
+// datatui — explore JSON logs from Kubernetes, Docker, files or pipes.
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"os"
+	"regexp"
+	"strings"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/term"
+
+	"github.com/nickbaf/datatui/internal/ingest"
+	"github.com/nickbaf/datatui/internal/patterns"
+	"github.com/nickbaf/datatui/internal/source"
+	"github.com/nickbaf/datatui/internal/store"
+	"github.com/nickbaf/datatui/internal/ui"
+)
+
+var version = "dev"
+
+const usage = `datatui — a log explorer for the terminal
+
+USAGE
+  kubectl logs -f deploy/api | datatui        read from a pipe
+  datatui app.log other.jsonl [-f]            open files (-f keeps following)
+  datatui k8s                                 pick context, namespace and pods
+  datatui k8s -n payments -l app=api          tail matching pods (like stern)
+  datatui docker [container...]               tail local Docker containers
+
+COMMON FLAGS
+  -q FILTER       start with a filter, e.g. -q 'level>=warn -msg:health'
+  --max-lines N   keep at most N lines in memory (default 5000000)
+
+K8S FLAGS
+  --context NAME  kube context (default: current)
+  -n NAMESPACE    namespace (default: from context) · -A all namespaces
+  -l SELECTOR     label selector, e.g. app=api,tier!=cache
+  --pod REGEX     only pods whose name matches
+  -c CONTAINER    only this container
+  --since 10m     how far back to start · --tail N lines per container
+
+Inside the app press ? for help.
+`
+
+func main() {
+	if err := run(os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, "datatui:", err)
+		os.Exit(1)
+	}
+}
+
+func run(args []string) error {
+	sub := ""
+	if len(args) > 0 && (args[0] == "k8s" || args[0] == "kube" || args[0] == "docker") {
+		sub, args = args[0], args[1:]
+	}
+	fs := flag.NewFlagSet("datatui", flag.ContinueOnError)
+	fs.Usage = func() { fmt.Fprint(os.Stderr, usage) }
+	q := fs.String("q", "", "initial filter")
+	maxLines := fs.Int("max-lines", 5_000_000, "max lines kept in memory")
+	follow := fs.Bool("f", false, "follow files")
+	showVersion := fs.Bool("version", false, "print version")
+	kctx := fs.String("context", "", "kube context")
+	ns := fs.String("n", "", "namespace")
+	fs.StringVar(ns, "namespace", "", "namespace")
+	allNS := fs.Bool("A", false, "all namespaces")
+	sel := fs.String("l", "", "label selector")
+	fs.StringVar(sel, "selector", "", "label selector")
+	podRe := fs.String("pod", "", "pod name regex")
+	container := fs.String("c", "", "container")
+	since := fs.Duration("since", 10*time.Minute, "start this far back")
+	tail := fs.Int64("tail", -1, "lines per container to start with")
+
+	// Allow flags after positional args: datatui app.log -f
+	var pos []string
+	rest := args
+	for len(rest) > 0 {
+		if err := fs.Parse(rest); err != nil {
+			if err == flag.ErrHelp {
+				return nil
+			}
+			return err
+		}
+		rest = fs.Args()
+		if len(rest) > 0 {
+			pos = append(pos, rest[0])
+			rest = rest[1:]
+		}
+	}
+	if *showVersion {
+		fmt.Println("datatui", version)
+		return nil
+	}
+
+	opts := ui.Options{Filter: *q}
+	var srcs []source.Source
+	switch sub {
+	case "k8s", "kube":
+		k := &source.K8s{Context: *kctx, Namespace: *ns, AllNS: *allNS, Selector: *sel, Container: *container, Since: *since, Tail: *tail}
+		if *podRe != "" {
+			re, err := regexp.Compile(*podRe)
+			if err != nil {
+				return fmt.Errorf("--pod: %w", err)
+			}
+			k.PodRe = re
+		}
+		k.Pods = pos
+		if k.Selector != "" || k.PodRe != nil || len(k.Pods) > 0 {
+			srcs = append(srcs, k)
+			title := "k8s"
+			if k.Context != "" {
+				title += " " + k.Context
+			}
+			title += " › " + nonEmpty(k.Namespace, "default ns")
+			if k.Selector != "" {
+				title += " › " + k.Selector
+			}
+			opts.Title = title
+		} else {
+			opts.Picker = &ui.Picker{Kind: "k8s", K8s: k}
+		}
+	case "docker":
+		d := &source.Docker{Containers: pos, Since: since.String()}
+		if len(pos) > 0 {
+			srcs = append(srcs, d)
+			opts.Title = "docker › " + strings.Join(pos, ", ")
+		} else {
+			opts.Picker = &ui.Picker{Kind: "docker", Docker: d}
+		}
+	default:
+		for _, p := range pos {
+			if _, err := os.Stat(p); err != nil {
+				return err
+			}
+			srcs = append(srcs, source.File{Path: p, Follow: *follow})
+		}
+		if len(pos) > 0 {
+			opts.Title = strings.Join(pos, ", ")
+		}
+		if !term.IsTerminal(os.Stdin.Fd()) {
+			srcs = append(srcs, source.Stdin{})
+			if opts.Title == "" {
+				opts.Title = "stdin"
+			}
+		}
+		if len(srcs) == 0 {
+			fmt.Fprint(os.Stderr, usage)
+			return nil
+		}
+	}
+	opts.Sources = srcs
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	st := store.New(*maxLines)
+	miner := patterns.NewMiner(0.5)
+	pipe := ingest.New(st, miner)
+	m := ui.New(ctx, st, miner, pipe, opts)
+	p := tea.NewProgram(m)
+	_, err := p.Run()
+	return err
+}
+
+func nonEmpty(s, def string) string {
+	if s == "" {
+		return def
+	}
+	return s
+}
