@@ -2,9 +2,11 @@
 package ui
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -123,7 +125,17 @@ type Model struct {
 
 	zones    []zone
 	quitting bool
-	total    int // lines ingested so far (updated every tick)
+
+	// startHook, when set, replaces starting sources on the pipeline
+	// (lets tests observe what the picker would start).
+	startHook func(srcs ...source.Source)
+	// exportDir is where ctrl+s writes files ("" = current directory).
+	exportDir string
+	srcShort  map[string]string // shortSource cache
+
+	// Selections last scrolled into view (see renderSidebar & co).
+	sideSeen, detSeen, patSeen int
+	total                      int // lines ingested so far (updated every tick)
 }
 
 type patRow struct {
@@ -148,8 +160,11 @@ type dragState struct {
 
 type tickMsg time.Time
 
+// tickInterval is how often the UI polls the store (a var so tests can speed it up).
+var tickInterval = 33 * time.Millisecond
+
 func tick() tea.Cmd {
-	return tea.Tick(33*time.Millisecond, func(t time.Time) tea.Msg { return tickMsg(t) })
+	return tea.Tick(tickInterval, func(t time.Time) tea.Msg { return tickMsg(t) })
 }
 
 // New creates the model.
@@ -159,6 +174,7 @@ func New(ctx context.Context, st *store.Store, miner *patterns.Miner, pipe *inge
 		follow: true, showSidebar: true, sidebarW: 30, detailW: 56, showHist: true,
 		hiddenSrc: map[string]bool{}, hiddenPat: map[int32]bool{}, onlyPat: map[int32]bool{},
 		expanded: map[string]bool{}, title: opts.Title, hoverRow: -1, histHover: -1,
+		sideSeen: -1, detSeen: -1, patSeen: -1,
 	}
 	m.filter.Set(opts.Filter)
 	m.applyFilter()
@@ -180,6 +196,10 @@ func (m *Model) Init() tea.Cmd {
 }
 
 func (m *Model) startSources(srcs ...source.Source) {
+	if m.startHook != nil {
+		m.startHook(srcs...)
+		return
+	}
 	done := m.pipe.Start(m.ctx, srcs...)
 	m.opts.SourcesDone = done
 }
@@ -606,20 +626,39 @@ func (m *Model) autoColumns() {
 func (m *Model) export() tea.Cmd {
 	v := m.st.Snapshot()
 	seqs := m.matches
-	name := fmt.Sprintf("datatui-%s.log", time.Now().Format("20060102-150405"))
+	base := filepath.Join(m.exportDir, "datatui-"+time.Now().Format("20060102-150405"))
 	return func() tea.Msg {
-		f, err := os.Create(name)
-		if err != nil {
-			return toastMsg{err.Error(), true}
+		// Never overwrite an earlier export from the same second.
+		var f *os.File
+		var err error
+		name := base + ".log"
+		for i := 1; ; i++ {
+			f, err = os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+			if !os.IsExist(err) || i > 1000 {
+				break
+			}
+			name = fmt.Sprintf("%s-%d.log", base, i)
 		}
-		defer f.Close()
+		if err != nil {
+			return toastMsg{"save failed: " + err.Error(), true}
+		}
+		w := bufio.NewWriter(f)
+		n := 0
 		for _, s := range seqs {
 			if e := v.At(s); e != nil {
-				f.WriteString(e.Raw)
-				f.WriteString("\n")
+				w.WriteString(e.Raw)
+				w.WriteByte('\n')
+				n++
 			}
 		}
-		return toastMsg{fmt.Sprintf("saved %d lines to %s", len(seqs), name), false}
+		err = w.Flush()
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			return toastMsg{"save failed: " + err.Error(), true}
+		}
+		return toastMsg{fmt.Sprintf("saved %d lines to %s", n, name), false}
 	}
 }
 
@@ -631,6 +670,27 @@ type toastMsg struct {
 // ---------- update ----------
 
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	_, cmd := m.update(msg)
+	// Any message can change the number of visible rows (panes toggled,
+	// histogram hidden, data evicted…); keep the cursor and scroll valid.
+	m.clampScroll()
+	m.fixFocus()
+	return m, cmd
+}
+
+// fixFocus moves focus back to the table when the focused pane is no longer
+// on screen (hidden, too narrow, or not shown in the current mode).
+func (m *Model) fixFocus() {
+	if m.mode == modePicker {
+		return
+	}
+	l := m.layout()
+	if (m.focus == focusSidebar && l.sideW == 0) || (m.focus == focusDetail && l.detailW == 0) {
+		m.focus = focusTable
+	}
+}
+
+func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height
@@ -672,11 +732,11 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case tea.PasteMsg:
 		if m.focus == focusFilter {
-			m.filter.insert(strings.ReplaceAll(msg.Content, "\n", " "))
+			m.filter.insert(sanitize(msg.Content))
 			m.debounce = 5
 			m.updateSuggest()
 		} else if m.mode == modePicker && m.opts.Picker != nil {
-			m.opts.Picker.filter.insert(msg.Content)
+			m.opts.Picker.filter.insert(sanitize(msg.Content))
 		}
 		return m, nil
 	case tea.KeyPressMsg:

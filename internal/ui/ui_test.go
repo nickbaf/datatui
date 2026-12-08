@@ -333,7 +333,11 @@ func TestNoDuplicateMatches(t *testing.T) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	time.Sleep(200 * time.Millisecond)
+	deadline := time.Now().Add(5 * time.Second)
+	for st.Stats().Total < 3000 && time.Now().Before(deadline) {
+		h.send(tickMsg(time.Now()))
+		time.Sleep(5 * time.Millisecond)
+	}
 	h.settle()
 	seen := map[int]bool{}
 	for i, s := range m.matches {

@@ -31,6 +31,7 @@ type Picker struct {
 	kctx    string
 	ns      string
 	crumbs  []string
+	gen     int
 }
 
 type pickItem struct {
@@ -41,6 +42,14 @@ type pickItem struct {
 	header bool
 }
 
+// Discovery functions, swappable in tests so the picker can run without a cluster.
+var (
+	kubeContexts     = source.KubeContexts
+	kubeNamespaces   = source.KubeNamespaces
+	kubePods         = source.KubePods
+	dockerContainers = source.DockerContainers
+)
+
 const (
 	stepContext = iota
 	stepNamespace
@@ -49,6 +58,7 @@ const (
 )
 
 type pickerMsg struct {
+	gen   int // which load produced it; older ones are ignored
 	step  int
 	items []pickItem
 	def   string
@@ -66,19 +76,28 @@ func (p *Picker) init() tea.Cmd {
 		p.crumbs = []string{p.kctx}
 		if p.K8s.Namespace != "" || p.K8s.AllNS {
 			p.ns = p.K8s.Namespace
+			label := p.ns
 			if p.K8s.AllNS {
-				p.ns = ""
+				p.ns, label = "", "* all namespaces"
 			}
+			p.crumbs = append(p.crumbs, label)
 			p.step = stepPods
 			return p.loadPods()
 		}
 		p.step = stepNamespace
 		return p.loadNamespaces()
 	}
+	return p.loadContexts()
+}
+
+func (p *Picker) loadContexts() tea.Cmd {
 	p.step = stepContext
+	p.crumbs = nil
 	p.loading = true
+	p.gen++
+	gen := p.gen
 	return func() tea.Msg {
-		names, cur, err := source.KubeContexts()
+		names, cur, err := kubeContexts()
 		var items []pickItem
 		for _, n := range names {
 			d := ""
@@ -87,17 +106,19 @@ func (p *Picker) init() tea.Cmd {
 			}
 			items = append(items, pickItem{label: n, value: n, detail: d})
 		}
-		return pickerMsg{step: stepContext, items: items, def: cur, err: err}
+		return pickerMsg{gen: gen, step: stepContext, items: items, def: cur, err: err}
 	}
 }
 
 func (p *Picker) loadNamespaces() tea.Cmd {
 	p.loading = true
+	p.gen++
+	gen := p.gen
 	kctx := p.kctx
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		names, def, err := source.KubeNamespaces(ctx, kctx)
+		names, def, err := kubeNamespaces(ctx, kctx)
 		items := []pickItem{{label: "* all namespaces", value: "*"}}
 		for _, n := range names {
 			d := ""
@@ -111,17 +132,19 @@ func (p *Picker) loadNamespaces() tea.Cmd {
 			items = append(items, pickItem{label: def, value: def, detail: "from kubeconfig"})
 			err = nil
 		}
-		return pickerMsg{step: stepNamespace, items: items, def: def, err: err}
+		return pickerMsg{gen: gen, step: stepNamespace, items: items, def: def, err: err}
 	}
 }
 
 func (p *Picker) loadPods() tea.Cmd {
 	p.loading = true
+	p.gen++
+	gen := p.gen
 	kctx, ns := p.kctx, p.ns
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		pods, err := source.KubePods(ctx, kctx, ns)
+		pods, err := kubePods(ctx, kctx, ns)
 		// Group pods by owner (≈ deployment/statefulset/job).
 		groups := map[string][]source.PodInfo{}
 		var order []string
@@ -153,6 +176,8 @@ func (p *Picker) loadPods() tea.Cmd {
 				lbl := pi.Name
 				if len(ps) > 1 {
 					lbl = "  " + lbl
+				} else if ns == "" {
+					lbl = pi.Namespace + "/" + pi.Name // tell same-named pods apart
 				}
 				d := pi.Phase
 				if len(pi.Containers) > 1 {
@@ -161,7 +186,7 @@ func (p *Picker) loadPods() tea.Cmd {
 				items = append(items, pickItem{label: lbl, value: pi.Name, detail: d})
 			}
 		}
-		return pickerMsg{step: stepPods, items: items, err: err}
+		return pickerMsg{gen: gen, step: stepPods, items: items, err: err}
 	}
 }
 
@@ -188,20 +213,22 @@ func isAlnumLower(s string) bool {
 
 func (p *Picker) loadContainers() tea.Cmd {
 	p.loading = true
+	p.gen++
+	gen := p.gen
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		cs, err := source.DockerContainers(ctx)
+		cs, err := dockerContainers(ctx)
 		var items []pickItem
 		for _, c := range cs {
 			items = append(items, pickItem{label: c.Names, value: c.Names, detail: short(c.Image, 30) + " · " + c.Status})
 		}
-		return pickerMsg{step: stepContainers, items: items, err: err}
+		return pickerMsg{gen: gen, step: stepContainers, items: items, err: err}
 	}
 }
 
 func (p *Picker) update(m *Model, msg pickerMsg) tea.Cmd {
-	if msg.step != p.step {
+	if msg.step != p.step || msg.gen != p.gen {
 		return nil
 	}
 	p.loading = false
@@ -306,7 +333,7 @@ func (p *Picker) key(m *Model, k tea.KeyPressMsg) tea.Cmd {
 		}
 	case "ctrl+a":
 		if p.multi() {
-			all := len(p.chosen) > 0
+			all := p.count() > 0
 			p.chosen = map[string]bool{}
 			if !all {
 				for _, i := range vis {
@@ -327,15 +354,28 @@ func (p *Picker) key(m *Model, k tea.KeyPressMsg) tea.Cmd {
 	return nil
 }
 
+// count is the number of ticked items.
+func (p *Picker) count() int {
+	n := 0
+	for _, on := range p.chosen {
+		if on {
+			n++
+		}
+	}
+	return n
+}
+
 func (p *Picker) back(m *Model) tea.Cmd {
 	switch p.step {
 	case stepNamespace:
-		p.step = stepContext
-		p.crumbs = nil
-		return p.init()
+		// Always go back to the context list, even when the context came
+		// from the command line (re-running init would land here again).
+		return p.loadContexts()
 	case stepPods:
 		p.step = stepNamespace
-		p.crumbs = p.crumbs[:1]
+		if len(p.crumbs) > 1 {
+			p.crumbs = p.crumbs[:1]
+		}
 		return p.loadNamespaces()
 	}
 	m.quitting = true
@@ -343,6 +383,9 @@ func (p *Picker) back(m *Model) tea.Cmd {
 }
 
 func (p *Picker) confirm(m *Model, it *pickItem) tea.Cmd {
+	if p.loading {
+		return nil // the list is not there yet; do not start by accident
+	}
 	switch p.step {
 	case stepContext:
 		if it == nil {
@@ -360,7 +403,7 @@ func (p *Picker) confirm(m *Model, it *pickItem) tea.Cmd {
 		if p.ns == "*" {
 			p.ns = ""
 		}
-		p.crumbs = append(p.crumbs[:1], it.label)
+		p.crumbs = []string{p.kctx, it.label}
 		p.step = stepPods
 		return p.loadPods()
 	case stepPods:
@@ -383,8 +426,12 @@ func (p *Picker) confirm(m *Model, it *pickItem) tea.Cmd {
 				}
 			}
 		}
+		sort.Strings(pods)
 		k.Pods = pods
-		title := p.kctx + " › " + p.crumbs[len(p.crumbs)-1]
+		title := p.kctx
+		if len(p.crumbs) > 1 {
+			title += " › " + p.crumbs[len(p.crumbs)-1]
+		}
 		if len(pods) > 0 {
 			title += fmt.Sprintf(" › %d pods", len(pods))
 		} else {
@@ -396,14 +443,20 @@ func (p *Picker) confirm(m *Model, it *pickItem) tea.Cmd {
 		if d == nil {
 			d = &source.Docker{}
 		}
+		var picked []string
 		for v, on := range p.chosen {
 			if on {
-				d.Containers = append(d.Containers, v)
+				picked = append(picked, v)
 			}
 		}
-		if len(d.Containers) == 0 && it != nil {
-			d.Containers = []string{it.value}
+		sort.Strings(picked)
+		if len(picked) == 0 && it != nil && it.value != "" {
+			picked = []string{it.value}
 		}
+		if len(picked) == 0 {
+			return nil // nothing to tail
+		}
+		d.Containers = picked
 		return p.start(m, d, fmt.Sprintf("docker › %d containers", len(d.Containers)))
 	}
 	return nil
@@ -423,6 +476,9 @@ func (p *Picker) geometry(m *Model) (x, y, w, h int) {
 		w = m.w - 4
 	}
 	h = m.h - 6
+	if h < 6 {
+		h = m.h - 2
+	}
 	if h > 30 {
 		h = 30
 	}
@@ -456,7 +512,14 @@ func (p *Picker) click(m *Model, ms tea.Mouse) tea.Cmd {
 			return nil
 		}
 		if p.multi() && dbl {
-			p.toggle(it) // undo the first click's toggle
+			// The first click may have toggled it off: make sure it is in.
+			if it.header {
+				for _, v := range it.group {
+					p.chosen[v] = true
+				}
+			} else {
+				p.chosen[it.value] = true
+			}
 		}
 		return p.confirm(m, &it)
 	case zPickerOK:
@@ -484,7 +547,7 @@ func (p *Picker) view(m *Model) string {
 	if in == "" {
 		ph = sFaint.Background(cPanel).Render("type to search")
 	}
-	rows = append(rows, seg(sAccent, " ⌕ ", cPanel)+seg(sText, in, cPanel)+st().Background(cText).Render(" ")+ph)
+	rows = append(rows, seg(sAccent, " ⌕ ", cPanel)+seg(sText, sanitize(in), cPanel)+st().Background(cText).Render(" ")+ph)
 	rows = append(rows, "")
 	list := h - 5
 	vis := p.visible()
@@ -498,7 +561,7 @@ func (p *Picker) view(m *Model) string {
 	case p.loading:
 		rows = append(rows, seg(sDim, " loading…", cPanel))
 	case p.err != "":
-		for _, l := range strings.Split(ansi.Hardwrap(p.err, w-2, true), "\n") {
+		for _, l := range strings.Split(ansi.Hardwrap(sanitize(p.err), w-2, true), "\n") {
 			rows = append(rows, seg(levelStyle(5), " "+l, cPanel))
 		}
 	case len(vis) == 0:
@@ -539,17 +602,15 @@ func (p *Picker) view(m *Model) string {
 		rows = append(rows, padStyled(seg(lsty, lbl, bg)+seg(sFaint, " "+det+" ", bg), w, bg))
 		m.addZone(zone{x: x + 1, y: y + 1 + len(rows) - 1, w: w, h: 1, kind: zPickerItem, i: i})
 	}
+	if len(rows) > h-1 {
+		rows = rows[:h-1] // long errors on a short terminal
+	}
 	for len(rows) < h-1 {
 		rows = append(rows, "")
 	}
 	help := " ↑↓ move · enter next · esc back"
 	if p.multi() {
-		n := 0
-		for _, on := range p.chosen {
-			if on {
-				n++
-			}
-		}
+		n := p.count()
 		what := "all"
 		if p.step == stepContainers {
 			what = "the highlighted one"
@@ -567,6 +628,9 @@ func (p *Picker) view(m *Model) string {
 	}
 	for _, l := range strings.Split(b, "\n") {
 		out = append(out, strings.Repeat(" ", x)+l)
+	}
+	for len(out) < m.h {
+		out = append(out, "")
 	}
 	return strings.Join(out, "\n")
 }
