@@ -46,13 +46,14 @@ jobs:
       - name: go vet
         run: go vet ./...
 
+      # Linter versions are pinned; keep them in sync with the Makefile.
       - name: staticcheck
-        run: go run honnef.co/go/tools/cmd/staticcheck@latest ./...
+        run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
 
       - name: golangci-lint
         uses: golangci/golangci-lint-action@v9
         with:
-          version: latest
+          version: v2.15.0
 
   test:
     name: Test (${{ matrix.os }})

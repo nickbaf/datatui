@@ -37,6 +37,6 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Optional. When this secret is not set, the Homebrew formula is
+          # Optional. When this secret is not set, the Homebrew cask is
           # generated but not pushed to nickbaf/homebrew-tap (see CONTRIBUTING.md).
           HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
