@@ -6,8 +6,9 @@ VERSION   ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo de
 LDFLAGS   := -s -w -X main.version=$(VERSION)
 FUZZTIME  ?= 30s
 PKGS      := ./...
+PYTHON    ?= python3
 
-.PHONY: help build test test-short fuzz lint e2e bench demo clean
+.PHONY: help build test test-short fuzz lint e2e bench demo screenshots clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z0-9_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-12s %s\n", $$1, $$2}'
@@ -43,5 +44,9 @@ bench: ## Run benchmarks
 demo: build ## Stream fake logs into datatui
 	$(GO) run ./cmd/loggen -rate 2000 -format mixed | ./$(BIN)
 
+screenshots: build ## Regenerate README screenshots and demo GIF (see docs/screenshots.md)
+	$(PYTHON) -I scripts/screenshot.py
+	$(PYTHON) -I scripts/screenshot.py --demo
+
 clean: ## Remove build output
-	rm -rf bin/
+	rm -rf bin/ dist/ coverage.out

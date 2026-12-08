@@ -201,3 +201,56 @@ func TestQuoteRoundTripRandom(t *testing.T) {
 		t.Run(strconv.Quote(v), func(t *testing.T) { checkRoundTrip(t, v) })
 	}
 }
+
+// checkKeyRoundTrip: a term built as QuoteKey(key) + "=" + Quote(val), the way
+// the UI builds field filters, parses back to exactly that key and matches a
+// line that has that field.
+func checkKeyRoundTrip(t *testing.T, k string) {
+	if k == "" || !utf8.ValidString(k) {
+		return
+	}
+	kj, _ := json.Marshal(k)
+	e := parse.Parse(`{"other":1,`+string(kj)+`:"v w"}`, "s", fuzzAt)
+	if got, ok := e.Get(k); !ok || got != "v w" {
+		return // a special or consumed key (level, msg, ts, ...)
+	}
+	for _, op := range []string{"=", ":"} {
+		term := QuoteKey(k) + op + Quote("v w")
+		q, err := Parse(term)
+		if err != nil || len(q.Terms) != 1 {
+			t.Fatalf("%s: err=%v terms=%d", term, err, len(q.Terms))
+		}
+		if q.Terms[0].Key != k {
+			t.Fatalf("%s parsed to key %q, want %q", term, q.Terms[0].Key, k)
+		}
+		if !q.Match(e) {
+			t.Fatalf("%s does not match %q", term, e.Raw)
+		}
+	}
+}
+
+var keySeeds = []string{
+	"a", "a:b", "a b", "a=b", "a<b", "a>b", `a"b`, "-a", "/a", "a/b", `a\b`,
+	"has", "日本", "😀 key", "a,b", " lead", "trail ", "x>=1",
+}
+
+func FuzzQuoteKeyRoundTrip(f *testing.F) {
+	for _, k := range keySeeds {
+		f.Add(k)
+	}
+	f.Fuzz(checkKeyRoundTrip)
+}
+
+func TestQuoteKeyRoundTripRandom(t *testing.T) {
+	alphabet := []rune(` "\,:=<>/-_aZ09é😀`)
+	r := rand.New(rand.NewSource(2))
+	for i := 0; i < 2000; i++ {
+		n := 1 + r.Intn(6)
+		var b strings.Builder
+		for j := 0; j < n; j++ {
+			b.WriteRune(alphabet[r.Intn(len(alphabet))])
+		}
+		k := b.String()
+		t.Run(strconv.Quote(k), func(t *testing.T) { checkKeyRoundTrip(t, k) })
+	}
+}

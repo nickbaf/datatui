@@ -11,6 +11,7 @@
 //	path:/^\/api/         regex on a field
 //	-msg:health           any term can be negated with a leading '-'
 //	has:trace_id          field exists
+//	"a:b"=x               quote a key that has spaces or : = < > in it
 //
 // All terms must match (AND). Text and key:value are case-insensitive
 // (Unicode-aware); key=value is exact. Regexes are case-insensitive unless
@@ -146,6 +147,20 @@ func unquote(s string) string {
 	return s[1:]
 }
 
+// closingQuote returns the index of the first unescaped '"' after the
+// opening one at s[0], or -1.
+func closingQuote(s string) int {
+	for i := 1; i < len(s); i++ {
+		switch s[i] {
+		case '\\':
+			i++
+		case '"':
+			return i
+		}
+	}
+	return -1
+}
+
 // escapedAt reports whether s[i] is preceded by an odd number of backslashes.
 func escapedAt(s string, i int) bool {
 	n := 0
@@ -216,7 +231,15 @@ func parseTerm(tok string) (Term, error) {
 		t.Op, t.re = OpRegex, re
 		return t, nil
 	}
-	if tok == "-" || tok[0] == '"' {
+	// A quoted key, as in "a:b"=x or "user id":42, lets keys contain spaces
+	// and operator characters.
+	start, qkey := 0, ""
+	if tok[0] == '"' {
+		if end := closingQuote(tok); end > 0 && end+1 < len(tok) && strings.IndexByte(":=<>", tok[end+1]) >= 0 {
+			start, qkey = end+1, unquote(tok[:end+1])
+		}
+	}
+	if tok == "-" || (tok[0] == '"' && start == 0) {
 		// A lone "-" or an empty phrase is a term still being typed: it
 		// matches everything, negated or not.
 		t.Op = OpText
@@ -231,7 +254,7 @@ func parseTerm(tok string) (Term, error) {
 	}
 	// Find the first operator outside of quotes.
 	idx, op, oplen := -1, OpText, 0
-	for i := 0; i < len(tok); i++ {
+	for i := start; i < len(tok); i++ {
 		c := tok[i]
 		if c == '"' || c == '/' {
 			break
@@ -269,11 +292,14 @@ func parseTerm(tok string) (Term, error) {
 		return t, nil
 	}
 	t.Key = tok[:idx]
+	if start > 0 {
+		t.Key = qkey
+	}
 	val := tok[idx+oplen:]
 	t.Op = op
 	switch op {
 	case OpContains:
-		if t.Key == "has" {
+		if t.Key == "has" && start == 0 {
 			t.Op, t.Key = OpHas, unquote(val)
 			return t, nil
 		}
@@ -524,6 +550,15 @@ func (q *Query) Highlights() ([]string, []*regexp.Regexp) {
 		}
 	}
 	return words, res
+}
+
+// QuoteKey returns a field key quoted when needed, so that
+// QuoteKey(key) + "=" + Quote(val) always parses back to that key and value.
+func QuoteKey(k string) string {
+	if k == "has" || strings.ContainsAny(k, "/\\") {
+		return strconv.Quote(k)
+	}
+	return Quote(k)
 }
 
 // Quote returns v quoted if it contains spaces or special characters.

@@ -149,14 +149,15 @@ func TestEvictionInsideOneHugeAppend(t *testing.T) {
 
 func TestDefaultChunkEviction(t *testing.T) {
 	size := 1 << chunkBits
-	s := New(100)
-	s.Append(batch(0, size+100))
+	max := 8 * size // large enough to get the default chunk size
+	s := New(max)
+	s.Append(batch(0, max+size))
 	if s.Snapshot().First != 0 {
 		t.Fatal("evicted too early")
 	}
-	s.Append(batch(size+100, 1))
+	s.Append(batch(max+size, 1))
 	v := s.Snapshot()
-	if v.First != size || v.End != size+101 {
+	if v.First != size || v.End != max+size+1 {
 		t.Fatalf("view [%d,%d)", v.First, v.End)
 	}
 	if v.At(size-1) != nil || v.At(size) == nil {
@@ -335,5 +336,33 @@ func BenchmarkAppend(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		s.Append(es)
+	}
+}
+
+// A small -max-lines limit must evict without first buffering a full
+// 65,536-row chunk on top of it.
+func TestSmallMaxRowsEvicts(t *testing.T) {
+	st := New(100)
+	for i := 0; i < 60000; i++ {
+		st.Append([]*parse.Entry{{Raw: "x", Msg: "x"}})
+	}
+	v := st.Snapshot()
+	if v.First == 0 {
+		t.Fatal("nothing evicted")
+	}
+	if v.Len() < 100 || v.Len() > 100+64 {
+		t.Fatalf("kept %d rows, want 100..164", v.Len())
+	}
+	if e := v.At(v.End - 1); e == nil || e.Seq != 59999 {
+		t.Fatalf("last entry %+v", e)
+	}
+}
+
+func TestBitsFor(t *testing.T) {
+	cases := map[int]uint{0: chunkBits, -5: chunkBits, 1: 6, 100: 6, 1024: 7, 5_000_000: chunkBits, 1 << 19: chunkBits}
+	for n, want := range cases {
+		if got := bitsFor(n); got != want {
+			t.Errorf("bitsFor(%d) = %d, want %d", n, got, want)
+		}
 	}
 }

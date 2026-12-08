@@ -50,7 +50,21 @@ type FieldStat struct {
 const maxTrackedValues = 500
 
 // New creates a store that keeps at most maxRows entries (0 = unlimited).
-func New(maxRows int) *Store { return newStore(maxRows, chunkBits) }
+// Eviction drops whole chunks, so up to one chunk more than maxRows may be
+// kept; small limits get small chunks so that overshoot stays small too.
+func New(maxRows int) *Store { return newStore(maxRows, bitsFor(maxRows)) }
+
+// bitsFor picks a chunk size of about maxRows/8, between 64 and 1<<chunkBits.
+func bitsFor(maxRows int) uint {
+	if maxRows <= 0 {
+		return chunkBits
+	}
+	b := uint(6)
+	for b < chunkBits && 1<<(b+1) <= maxRows/8 {
+		b++
+	}
+	return b
+}
 
 // newStore creates a store with chunks of 1<<bits entries.
 func newStore(maxRows int, bits uint) *Store {

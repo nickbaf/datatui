@@ -28,10 +28,12 @@ lines, `-format json|logfmt|mixed`, and `-back` to backdate timestamps.
 | `make test` | All tests with the race detector (`go test -race ./...`) |
 | `make test-short` | Quick tests only (`-short`), for a fast edit loop |
 | `make fuzz` | Run every fuzz target for a short while |
-| `make lint` | `gofmt`, `go vet`, `staticcheck` and `golangci-lint` |
+| `make lint` | `gofmt`, `go vet` and `staticcheck` (CI also runs `golangci-lint`) |
 | `make e2e` | End-to-end tests that drive the real binary |
 | `make bench` | Benchmarks for parsing, filtering and the store |
 | `make demo` | Launch datatui on generated logs |
+| `make screenshots` | Regenerate the README images ([docs/screenshots.md](docs/screenshots.md)) |
+| `make clean` | Remove `bin/`, `dist/` and `coverage.out` |
 
 Before opening a pull request, run at least `make lint test`. CI runs the same
 checks on Linux and macOS (see [`.github/workflows/ci.yml`](.github/workflows/ci.yml)).
@@ -43,7 +45,7 @@ Lines flow in one direction: **source → ingest → store → ui**.
 | Package | Role |
 |---|---|
 | `main.go` | Command line: reads flags, picks sources (stdin, files, `k8s`, `docker`) and starts the UI. |
-| `internal/source` | Where lines come from: `Stdin`, `File` (follows and survives log rotation), `K8s` (via client-go, picks up new pods) and `Docker` (via the `docker` CLI). Each source pushes lines into a `Sink`. |
+| `internal/source` | Where lines come from: `Stdin`, `File` (follows and survives log rotation), `MergedFiles` (several files merged by timestamp), `K8s` (via client-go, picks up new pods) and `Docker` (via the `docker` CLI). Each source pushes lines into a `Sink`. |
 | `internal/ingest` | The `Pipeline`: batches raw lines, parses them in parallel, keeps lines from several sources in time order with a short reorder window, assigns each line a message pattern, and appends to the store. |
 | `internal/parse` | Turns one raw line into an `Entry`. JSON and logfmt fields are read lazily and without copying (`walkJSON`, `findJSON`, `walkLogfmt`), so lines nobody looks at stay cheap. |
 | `internal/query` | The filter language (`level>=warn -msg:health`): tokenizing, parsing, matching and highlight ranges. |

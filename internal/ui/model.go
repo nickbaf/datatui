@@ -314,7 +314,7 @@ func (m *Model) removeTimeTerms() []string {
 }
 
 func fieldTerm(key, val string, neg bool) string {
-	t := key + "=" + query.Quote(val)
+	t := query.QuoteKey(key) + "=" + query.Quote(val)
 	if key == "level" {
 		t = "level:" + val
 	}

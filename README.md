@@ -1,26 +1,132 @@
-# datatui
+<p align="center">
+  <img src="assets/brand/logo-256.png" width="180" alt="datatui mascot: a friendly purple terminal holding a magnifying glass">
+</p>
 
-A log explorer for the terminal that feels like a modern app. Point it at Kubernetes, Docker, a file or a pipe, then search, filter and drill into JSON logs with the mouse or the keyboard.
+<p align="center">
+  <img src="assets/brand/logo-wordmark.svg" width="360" alt="datatui">
+</p>
 
+<p align="center">
+  <b>Logs you can actually explore.</b><br>
+  A fast, mouse-friendly log explorer for the terminal. Point it at Kubernetes, Docker, a file or a pipe.
+</p>
+
+<p align="center">
+  <a href="https://github.com/nickbaf/datatui/actions/workflows/ci.yml"><img src="https://github.com/nickbaf/datatui/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/nickbaf/datatui/actions/workflows/codeql.yml"><img src="https://github.com/nickbaf/datatui/actions/workflows/codeql.yml/badge.svg" alt="CodeQL"></a>
+  <a href="https://github.com/nickbaf/datatui/releases"><img src="https://img.shields.io/github/v/release/nickbaf/datatui?sort=semver" alt="Release"></a>
+  <a href="https://pkg.go.dev/github.com/nickbaf/datatui"><img src="https://pkg.go.dev/badge/github.com/nickbaf/datatui.svg" alt="Go Reference"></a>
+  <a href="https://goreportcard.com/report/github.com/nickbaf/datatui"><img src="https://goreportcard.com/badge/github.com/nickbaf/datatui" alt="Go Report Card"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License"></a>
+</p>
+
+<p align="center">
+  <img src="assets/screenshots/hero.png" alt="datatui showing 311k log lines from eight pods, with a volume histogram, sources, levels, fields and a log table">
+</p>
+
+## It really is this easy
+
+```sh
+kubectl logs -f deploy/api | datatui     # anything you can pipe
+datatui app.log other.jsonl              # one or more files (-f keeps following)
+datatui k8s                              # pick context, namespace and pods
+datatui docker                           # pick local containers
 ```
-kubectl logs -f deploy/api | datatui
-datatui k8s                      # pick context → namespace → pods
-datatui k8s -n shop -l app=api   # tail matching pods, follows new ones
-datatui docker                   # pick local containers
-datatui app.log other.jsonl -f   # files, keep following
+
+That is the whole setup. No config file, no index, no server. JSON and logfmt
+fields are found automatically, plain text works too, and everything can be
+done with the mouse or the keyboard. Press `?` inside the app for help.
+
+<p align="center">
+  <img src="assets/demo/demo.gif" alt="Demo: open logs, type a filter, drag to zoom, group into patterns, hide a noisy pattern, open the detail pane">
+</p>
+
+## Install
+
+**Go** (1.27 or newer):
+
+```sh
+go install github.com/nickbaf/datatui@latest
 ```
 
-## What makes it different
+**Prebuilt binaries** for Linux, macOS and Windows (amd64 and arm64) are on the
+[releases page](https://github.com/nickbaf/datatui/releases).
 
-- **Fields become columns.** JSON keys are detected automatically. Short, useful fields appear as columns; the rest are listed in the sidebar with their top values. Click a value to filter on it, right-click to hide it, add it as a column, or copy it.
-- **A live histogram.** The strip at the top shows log volume over time, with error spikes in red. Drag across it to zoom into a time range; click to jump there.
-- **Pattern grouping.** Press `p` and 100,000 lines collapse into the handful of message shapes they really are (`connection to <*> failed: timeout after <*>` ×4,012). Show only one pattern, or hide noisy ones with one key.
-- **Filters you can see.** Every filter is a chip in the filter bar. Click a chip to flip include/exclude, click × to remove it. Typing filters live, with Tab completion of field names and values.
-- **Fast.** 2 million lines load in about 2 seconds and filter in under a quarter of a second.
+**Homebrew:**
+
+```sh
+brew install nickbaf/tap/datatui
+```
+
+**From source:**
+
+```sh
+git clone https://github.com/nickbaf/datatui && cd datatui
+make build            # -> bin/datatui
+make demo             # try it on generated logs
+```
+
+## What you get
+
+### Fields become columns
+
+JSON keys are detected as lines arrive. Short, useful fields become columns,
+and the rest are listed in the sidebar with their top values. Click a value to
+filter on it. Right-click to exclude it, add it as a column or copy it. Nested
+JSON is flattened, so `error.type` is just another field.
+
+<p align="center"><img src="assets/screenshots/menu.png" width="85%" alt="Right-click menu on a field value"></p>
+
+### A histogram you can drag
+
+The strip at the top shows log volume over time, with errors in red and
+warnings in amber. Drag across it to zoom into a time range, click to jump
+there, press `z` to zoom back out.
+
+<p align="center"><img src="assets/screenshots/zoom.png" width="85%" alt="Dragging across the histogram to zoom into a time range"></p>
+
+### Filters you can see
+
+Type `/` and start typing: the table filters live. Tab completes field names
+and values. Every term becomes a chip; click a chip to flip include and
+exclude, or its `×` to remove it. Matches are highlighted.
+
+<p align="center"><img src="assets/screenshots/filter.png" width="85%" alt="Filter chips with highlighted matches"></p>
+<p align="center"><img src="assets/screenshots/autocomplete.png" width="85%" alt="Autocomplete suggesting values for service:"></p>
+
+### 100,000 lines, nine patterns
+
+Press `p` and similar messages collapse into templates such as
+`connection to <*> failed: timeout after <*>`, with counts.
+Show only one pattern, or hide the noisy ones with a single key.
+
+<p align="center"><img src="assets/screenshots/patterns.png" width="85%" alt="Patterns view grouping log messages into templates"></p>
+
+### Every detail, one key away
+
+Press `enter` for the detail pane: every field, plus the pretty-printed JSON.
+Click any field there to filter on it.
+
+<p align="center"><img src="assets/screenshots/detail.png" width="85%" alt="Detail pane with fields and pretty JSON"></p>
+
+### Kubernetes and Docker built in
+
+`datatui k8s` walks you through context, namespace and pods, then tails them
+like `stern`, picking up new pods as they start. `datatui docker` does the
+same for local containers. Lines from every source are merged in time order.
+
+<p align="center"><img src="assets/screenshots/k8s.png" width="85%" alt="Kubernetes pod picker"></p>
+<p align="center"><img src="assets/screenshots/k8s-live.png" width="85%" alt="Live tail of several Kubernetes pods"></p>
+
+### Fast
+
+About 2 million lines load in roughly 2 seconds and filter in under a quarter
+of a second. Fields are read lazily and without copying, parsing runs in
+parallel, and `--max-lines` caps memory (default 5,000,000 lines).
 
 ## Filter language
 
-| Type | Meaning |
+| You type | It means |
 |---|---|
 | `timeout` | text anywhere in the line (case-insensitive) |
 | `"db timeout"` | exact phrase |
@@ -32,17 +138,60 @@ datatui app.log other.jsonl -f   # files, keep following
 | `time>=10:30` | time range (the histogram writes these for you) |
 | `-pod:canary` | a leading `-` excludes |
 | `has:trace_id` | field exists |
+| `"user id"=42` | quote a key that has spaces or `: = < >` in it |
 
 All terms must match. Nested JSON is flattened: `error.type=Timeout`.
 
 ## Keys
 
-`/` filter · `p` patterns · `f` follow/pause · `enter` detail pane · `tab` move focus · `e`/`E` next/previous error · `z` reset zoom · `C` clear filters · `y` copy line · `ctrl+s` save matches to a file · `ctrl+p` command palette · `?` help · `q` quit
+<p align="center"><img src="assets/screenshots/help.png" width="85%" alt="In-app help overlay"></p>
 
-## Build
+`/` filter · `p` patterns · `f` follow/pause · `enter` detail pane · `tab` move
+focus · `e`/`E` next/previous error · `z` reset zoom · `C` clear filters · `y`
+copy line · `ctrl+s` save matches to a file · `ctrl+p` command palette · `?`
+help · `q` quit
 
+## Command line
+
+```text
+datatui [FILE...] [flags]        files and/or stdin
+datatui k8s [POD...] [flags]     Kubernetes
+datatui docker [CONTAINER...]    Docker
+
+-q FILTER         start with a filter, e.g. -q 'level>=warn -msg:health'
+-f                keep following files as they grow (survives rotation)
+--max-lines N     keep at most N lines in memory (default 5000000)
+--context NAME    kube context (default: current)
+-n NAMESPACE      namespace · -A all namespaces
+-l SELECTOR       label selector, e.g. app=api,tier!=cache
+--pod REGEX       only pods whose name matches
+-c CONTAINER      only this container
+--since 10m       how far back to start · --tail N lines per container
+--version         print the version
 ```
-go build -o bin/datatui .
-go run ./cmd/loggen -rate 2000 | ./bin/datatui   # fake logs for trying it out
-go test ./...
-```
+
+## Built to be robust
+
+datatui is tested much harder than most terminal tools:
+
+- **Fuzzing** of the parser, the filter language, pattern mining and rendering,
+  compared against Go's own `encoding/json` where it applies. CI fuzzes every
+  target on each push.
+- **End-to-end tests** that run the real binary in a pseudo-terminal and check
+  what is on screen, including that the terminal is restored on exit.
+- **A random-input stress test** that throws thousands of keys, clicks, drags
+  and resizes at the UI, from 1x1 up to 300x120.
+- **Hostile input**: escape codes in log lines are cleaned before drawing,
+  4 MiB lines, wide characters and emoji, invalid UTF-8, 500 sources and 300
+  fields.
+- Everything runs with the race detector, on Linux and macOS.
+
+## Contributing
+
+Bug reports and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md)
+for the development setup, `make` targets and how the code is laid out, and
+[docs/screenshots.md](docs/screenshots.md) for regenerating the images above.
+
+## License
+
+[MIT](LICENSE)

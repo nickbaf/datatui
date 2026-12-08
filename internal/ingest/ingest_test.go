@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -465,5 +467,46 @@ func TestBackpressureManyProducers(t *testing.T) {
 			t.Fatalf("source %s: %d after %d", k, i, prev)
 		}
 		last[k] = i
+	}
+}
+
+// Regression: several files of very different sizes, opened at once, used to
+// end up grouped by whichever file finished loading last. Read through
+// source.MergedFiles they land in the store in time order across files.
+func TestMergedFilesStoreInTimeOrder(t *testing.T) {
+	dir := t.TempDir()
+	var paths []string
+	for f, n := range []int{20000, 2000, 200} {
+		var b strings.Builder
+		step := 20000 / n
+		for i := 0; i < n; i++ {
+			b.WriteString(jsonLine(fmt.Sprint("f", f), i, t0.Add(time.Duration(i*step)*time.Millisecond)))
+			b.WriteByte('\n')
+		}
+		p := filepath.Join(dir, fmt.Sprintf("f%d.log", f))
+		if err := os.WriteFile(p, []byte(b.String()), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		paths = append(paths, p)
+	}
+	st := store.New(0)
+	p := newPipeline(st, nil, fast)
+	wait(t, p.Start(context.Background(), source.MergedFiles{Paths: paths}))
+	p.Close()
+	es := all(st)
+	if len(es) != 22200 {
+		t.Fatalf("stored %d lines", len(es))
+	}
+	for i := 1; i < len(es); i++ {
+		if es[i].Time.Before(es[i-1].Time) {
+			t.Fatalf("row %d (%v) before row %d (%v)", i, es[i].Time, i-1, es[i-1].Time)
+		}
+	}
+	srcs := map[string]bool{}
+	for _, e := range es[len(es)-30:] {
+		srcs[e.Source] = true
+	}
+	if len(srcs) < 2 {
+		t.Fatalf("last 30 rows all from %v", srcs)
 	}
 }

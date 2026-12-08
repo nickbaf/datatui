@@ -223,15 +223,23 @@ func (e *Entry) Get(key string) (string, bool) {
 		}
 		return v, ok
 	case FormatLogfmt:
+		if e.consumed(key) {
+			return "", false
+		}
+		// Walk directly (not via EachField) so the callback stays on the
+		// stack and a lookup does not allocate.
 		var val string
-		found := false
-		e.EachField(func(k, v string) bool {
+		esc, found := false, false
+		walkLogfmt(strings.TrimLeft(e.Raw, " \t"), func(k, v string, escaped bool) bool {
 			if k == key {
-				val, found = v, true
+				val, esc, found = v, escaped, true
 				return false
 			}
 			return true
 		})
+		if esc {
+			val = unescape(val)
+		}
 		return val, found
 	}
 	return "", false

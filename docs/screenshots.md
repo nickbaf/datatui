@@ -20,13 +20,8 @@ python3 -m venv /tmp/dtvenv && /tmp/dtvenv/bin/pip install pyte
 You need `rsvg-convert` (librsvg) and, for the GIF, ImageMagick 7 (`magick`).
 On macOS: `brew install librsvg imagemagick`.
 
-A Makefile target could look like this:
-
-```make
-screenshots: build
-	$(PYTHON) -I scripts/screenshot.py
-	$(PYTHON) -I scripts/screenshot.py --demo
-```
+Or run both with `make screenshots` (set `PYTHON=/tmp/dtvenv/bin/python` to
+use the virtualenv above).
 
 The whole run takes about two minutes. Each scene waits for the screen to stop
 changing before it takes the picture, so a slow machine only makes it slower,

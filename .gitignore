@@ -3,3 +3,4 @@ bin/
 datatui-*.log
 dist/
 coverage.out
+.claude/

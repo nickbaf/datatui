@@ -569,6 +569,16 @@ func TestAllocs(t *testing.T) {
 	if n := testing.AllocsPerRun(200, func() { e.Get("user_id") }); n != 0 {
 		t.Errorf("Get allocates %v", n)
 	}
+	lf := Parse(`ts=2024-05-01T10:00:00Z level=info msg="request done" user_id=440 path=/login`, "", now)
+	if n := testing.AllocsPerRun(200, func() { lf.Get("user_id") }); n != 0 {
+		t.Errorf("logfmt Get allocates %v", n)
+	}
+	if v, ok := lf.Get("path"); !ok || v != "/login" {
+		t.Errorf("logfmt Get(path) = %q, %v", v, ok)
+	}
+	if _, ok := lf.Get("ts"); ok {
+		t.Errorf("logfmt Get(ts) should be hidden as the consumed time key")
+	}
 	if n := testing.AllocsPerRun(200, func() { e.NumFields() }); n > 3 {
 		t.Errorf("NumFields allocates %v", n)
 	}

@@ -6,8 +6,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
+
+	"github.com/nickbaf/datatui/internal/parse"
+	"github.com/nickbaf/datatui/internal/query"
 )
 
 // Regression tests for bugs found while hardening the UI.
@@ -234,4 +238,35 @@ func TestMenuFitsShortTerminal(t *testing.T) {
 	h.press("/")
 	h.typeText("l")
 	checkView(t, h.m, "suggestions on 9 rows")
+}
+
+// Field filters built from keys with spaces or operator characters must
+// parse back to that key and still match the line they came from.
+func TestFieldTermQuotesOddKeys(t *testing.T) {
+	cases := []struct{ key, line string }{
+		{"a:b", `{"a:b":"x y","msg":"m"}`},
+		{"user id", `{"user id":"42","msg":"m"}`},
+		{"-dash", `{"-dash":"v","msg":"m"}`},
+		{"/slash", `{"/slash":"v","msg":"m"}`},
+		{"x>y", `{"x>y":"v","msg":"m"}`},
+		{`q"k`, `{"q\"k":"v","msg":"m"}`},
+		{"has", `{"has":"v","msg":"m"}`},
+	}
+	for _, c := range cases {
+		e := parse.Parse(c.line, "s", time.Now())
+		val, ok := e.Get(c.key)
+		if !ok {
+			t.Fatalf("%s: field missing", c.key)
+		}
+		for _, neg := range []bool{false, true} {
+			term := fieldTerm(c.key, val, neg)
+			q, err := query.Parse(term)
+			if err != nil || len(q.Terms) != 1 || q.Terms[0].Key != c.key {
+				t.Fatalf("%s: term %q parsed badly: err=%v q=%+v", c.key, term, err, q)
+			}
+			if q.Match(e) == neg {
+				t.Errorf("%s: term %q match=%v", c.key, term, !neg)
+			}
+		}
+	}
 }

@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -136,10 +137,18 @@ func run(args []string) error {
 			if _, err := os.Stat(p); err != nil {
 				return err
 			}
-			srcs = append(srcs, source.File{Path: p, Follow: *follow})
+		}
+		if len(pos) > 1 && !*follow {
+			// Read once: merge the files by timestamp so rows are in time
+			// order across files, not grouped by which file loaded last.
+			srcs = append(srcs, source.MergedFiles{Paths: pos})
+		} else {
+			for _, p := range pos {
+				srcs = append(srcs, source.File{Path: p, Follow: *follow})
+			}
 		}
 		if len(pos) > 0 {
-			opts.Title = strings.Join(pos, ", ")
+			opts.Title = fileTitle(pos)
 		}
 		if !term.IsTerminal(os.Stdin.Fd()) {
 			srcs = append(srcs, source.Stdin{})
@@ -162,6 +171,31 @@ func run(args []string) error {
 	m := ui.New(ctx, st, miner, pipe, opts)
 	p := tea.NewProgram(m)
 	_, err := p.Run()
+	// Stop the sources, then let the pipeline drain and its loop exit.
+	cancel()
+	pipe.Close()
+	return friendlyErr(err)
+}
+
+// fileTitle names the opened files by their base name: the header has little
+// room and the directory part of a long path would hide the file name.
+func fileTitle(paths []string) string {
+	names := make([]string, len(paths))
+	for i, p := range paths {
+		names[i] = filepath.Base(p)
+	}
+	return strings.Join(names, ", ")
+}
+
+// friendlyErr explains the common "no terminal" failure (cron, CI, ssh
+// without -t) instead of only showing the library's raw message.
+func friendlyErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	if msg := err.Error(); strings.Contains(msg, "TTY") || strings.Contains(msg, "/dev/tty") {
+		return fmt.Errorf("no terminal available; datatui needs an interactive terminal (%w)", err)
+	}
 	return err
 }
 

@@ -360,10 +360,10 @@ func TestFollowFile(t *testing.T) {
 // Without -f a file is read once and the badge shows END.
 func TestFileNoFollowEnds(t *testing.T) {
 	t.Parallel()
-	// Relative path: the title keeps only the first 40 characters, so a long
-	// absolute temp path would hide the file name.
+	// Absolute temp path: the title shows the base name, so the file name
+	// stays visible even when the directory part is long.
 	p := writeFile(t, "once.log", jsonLines(7, 0))
-	tm := start(t, startOpts{dir: filepath.Dir(p)}, "once.log")
+	tm := start(t, startOpts{}, p)
 	s := tm.waitText(uiTimeout, "END")
 	waitCounts(tm, uiTimeout, "7", "7")
 	if !strings.Contains(s, "once.log") {
@@ -487,8 +487,8 @@ func TestPipeWithoutTerminalFails(t *testing.T) {
 		if err == nil {
 			t.Fatalf("exit 0 without a terminal; stdout=%q stderr=%q", out.String(), errb.String())
 		}
-		if !strings.Contains(errb.String(), "datatui:") {
-			t.Errorf("no error message: stderr=%q", errb.String())
+		if !strings.Contains(errb.String(), "datatui:") || !strings.Contains(errb.String(), "interactive terminal") {
+			t.Errorf("no friendly error message: stderr=%q", errb.String())
 		}
 	case <-time.After(10 * time.Second):
 		_ = cmd.Process.Kill()
