@@ -409,7 +409,7 @@ func (p *Picker) confirm(m *Model, it *pickItem) tea.Cmd {
 	case stepPods:
 		k := p.K8s
 		if k == nil {
-			k = &source.K8s{}
+			k = &source.K8s{Tail: -1}
 		}
 		k.Context, k.Namespace, k.AllNS = p.kctx, p.ns, p.ns == ""
 		var pods []string
