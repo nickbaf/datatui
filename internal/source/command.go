@@ -137,7 +137,7 @@ func (c *Command) Run(ctx context.Context, sink Sink) error {
 		defer wg.Done()
 		_ = readLines(ctx, r, func(text string) {
 			if tail != nil {
-				tail.Write([]byte(text + "\n"))
+				_, _ = tail.Write([]byte(text + "\n")) // tailBuf never fails
 			}
 			sink.Line(Line{Text: text, Source: name, At: time.Now()})
 		})

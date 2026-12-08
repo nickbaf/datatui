@@ -60,7 +60,7 @@ func TestFavoriteKeyUnicodeFoldIsKnown(t *testing.T) {
 // SanitizeName is idempotent, so a saved name is found again by the same
 // spelling, and its result never starts with "@" or a space.
 func FuzzSanitizeNameIdempotent(f *testing.F) {
-	for _, s := range []string{"@api", " @ @x", "a​ b", strings.Repeat("é", 70) + " x", "\xff@a", "@ @b", strings.Repeat("a", 63) + " ́b"} {
+	for _, s := range []string{"@api", " @ @x", "a\u200b b", strings.Repeat("é", 70) + " x", "\xff@a", "@ @b", strings.Repeat("a", 63) + " ́b"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, s string) {
@@ -81,7 +81,7 @@ func FuzzConfigSaveRoundTrip(f *testing.F) {
 	for _, s := range []string{
 		`{"favorites":[{"name":"a","kind":"k8s","podregex":"x","x":1},{"name":"A","kind":"docker"},null,5]}`,
 		`{"favorites":[{"name":"b","kind":"files","paths":["/x",""],"Paths":["/y"]}],"roles":null,"t":[1]}`,
-		`{"favorites":[{"name":" @c​","kind":"command","argv":["x"],"tail":null}]}`,
+		"{\"favorites\":[{\"name\":\" @c\u200b\",\"kind\":\"command\",\"argv\":[\"x\"],\"tail\":null}]}",
 		`{"favorites":null}`,
 	} {
 		f.Add([]byte(s))

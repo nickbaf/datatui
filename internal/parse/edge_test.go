@@ -111,7 +111,10 @@ func TestDeepNesting(t *testing.T) {
 		if v, ok := e.Get(wantKey); !ok || v != fs[0].Value {
 			t.Errorf("depth %d: Get disagrees", depth)
 		}
-		if d := time.Since(start); d > 2*time.Second {
+		// A guard against runaway (quadratic or worse) work, not a benchmark:
+		// it takes ~0.1s locally, but shared CI runners under -race are far
+		// slower and noisier.
+		if d := time.Since(start); d > 15*time.Second {
 			t.Errorf("depth %d took %v", depth, d)
 		}
 		if depth <= 1000 {
