@@ -1,7 +1,6 @@
 package source
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -29,9 +28,12 @@ type ContainerInfo struct {
 	Status string `json:"Status"`
 }
 
+// dockerBin is the docker CLI to run; tests point it at a fake script.
+var dockerBin = "docker"
+
 // DockerContainers lists running containers.
 func DockerContainers(ctx context.Context) ([]ContainerInfo, error) {
-	out, err := exec.CommandContext(ctx, "docker", "ps", "--format", "{{json .}}").Output()
+	out, err := exec.CommandContext(ctx, dockerBin, "ps", "--format", "{{json .}}").Output()
 	if err != nil {
 		if ee, ok := err.(*exec.ExitError); ok {
 			return nil, fmt.Errorf("docker ps: %s", strings.TrimSpace(string(ee.Stderr)))
@@ -76,25 +78,29 @@ func (d *Docker) Run(ctx context.Context, sink Sink) error {
 		wg.Add(1)
 		go func(name string) {
 			defer wg.Done()
-			cmd := exec.CommandContext(ctx, "docker", "logs", "-f", "--timestamps", "--since", since, name)
+			cmd := exec.CommandContext(ctx, dockerBin, "logs", "-f", "--timestamps", "--since", since, name)
+			// Don't let a child that keeps the pipe open hang Wait forever.
+			cmd.WaitDelay = 2 * time.Second
 			pr, pw := io.Pipe()
 			cmd.Stdout, cmd.Stderr = pw, pw
 			if err := cmd.Start(); err != nil {
 				sink.Event(Event{Source: name, Text: err.Error(), Err: true})
 				return
 			}
-			go func() { cmd.Wait(); pw.Close() }()
-			sc := bufio.NewScanner(pr)
-			sc.Buffer(make([]byte, 64*1024), maxLine)
-			for sc.Scan() {
-				text, at := sc.Text(), time.Now()
-				if i := strings.IndexByte(text, ' '); i > 20 && i < 40 {
-					if t, err := time.Parse(time.RFC3339Nano, text[:i]); err == nil {
-						at, text = t, text[i+1:]
-					}
+			go func() { pw.CloseWithError(cmd.Wait()) }()
+			// Return as soon as ctx ends, even if a grandchild keeps the
+			// process's output open.
+			stop := context.AfterFunc(ctx, func() { pr.CloseWithError(ctx.Err()) })
+			defer stop()
+			readLines(ctx, pr, func(text string) {
+				at := time.Now()
+				if t, rest, ok := splitTimestamp(text); ok {
+					at, text = t, rest
 				}
 				sink.Line(Line{Text: text, Source: name, At: at})
-			}
+			})
+			// Unblock the copier if we stopped early (ctx done or read error).
+			pr.Close()
 			sink.Event(Event{Source: name, Text: "log stream ended"})
 		}(n)
 	}
