@@ -143,10 +143,11 @@ func startNoUI(t *testing.T, args ...string) (stdout, stderr string, code int) {
 	return out.String(), errb.String(), code
 }
 
-// (3) --help, -h and no args print usage and exit 0 without starting the UI.
+// (3) --help and -h print usage and exit 0 without starting the UI. (With
+// no arguments at all the start screen opens; see favorites_test.go.)
 func TestHelpAndNoArgs(t *testing.T) {
 	t.Parallel()
-	for _, args := range [][]string{{"--help"}, {"-help"}, {"-h"}, {}} {
+	for _, args := range [][]string{{"--help"}, {"-help"}, {"-h"}} {
 		t.Run(strings.Join(append([]string{"args"}, args...), "_"), func(t *testing.T) {
 			out, errOut, code := startNoUI(t, args...)
 			if code != 0 {

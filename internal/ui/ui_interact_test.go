@@ -10,7 +10,9 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/nickbaf/datatui/internal/config"
 	"github.com/nickbaf/datatui/internal/parse"
+	"github.com/nickbaf/datatui/internal/source"
 )
 
 var fixtureSources = []string{"api-7d9f8c6b5-x2x9z", "worker"}
@@ -243,6 +245,21 @@ func TestPaletteActions(t *testing.T) {
 			}
 			if h.m.reparsing || !strings.Contains(h.m.toast, "automatic") {
 				t.Fatalf("reparsing %v toast %q", h.m.reparsing, h.m.toast)
+			}
+		}},
+		"favorite": {setup: func(h *harness) {
+			h.m.opts.ConfigPath = filepath.Join(h.t.TempDir(), "config.json")
+			h.m.started = []source.Source{source.File{Path: "/var/log/app.log"}}
+		}, check: func(t *testing.T, h *harness, _ string, _ bool) {
+			if h.m.prompt == nil || h.m.prompt.in.String() != "app.log" {
+				t.Fatalf("prompt %+v", h.m.prompt)
+			}
+		}},
+		"favorites": {setup: func(h *harness) {
+			h.m.favs = []config.Favorite{{Name: "api", Kind: config.KindFiles, Paths: []string{"/a.log"}}}
+		}, check: func(t *testing.T, h *harness, _ string, _ bool) {
+			if h.m.menu == nil || len(h.m.menu.items) != 1 || !strings.Contains(h.m.menu.items[0].label, "@api") {
+				t.Fatalf("menu %+v", h.m.menu)
 			}
 		}},
 		"help": {check: func(t *testing.T, h *harness, _ string, _ bool) {

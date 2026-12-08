@@ -378,6 +378,9 @@ func (p *Picker) back(m *Model) tea.Cmd {
 		}
 		return p.loadNamespaces()
 	}
+	if m.backToLauncher() {
+		return nil
+	}
 	m.quitting = true
 	return tea.Quit
 }

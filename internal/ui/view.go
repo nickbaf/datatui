@@ -411,6 +411,9 @@ func (m *Model) render() string {
 	if m.mode == modePicker && m.opts.Picker != nil {
 		return fitScreen(m.opts.Picker.view(m), m.w, m.h)
 	}
+	if m.mode == modeLauncher && m.launcher != nil {
+		return m.renderLauncher()
+	}
 
 	l := m.layout()
 	lines := make([]string, m.h)
@@ -459,6 +462,9 @@ func (m *Model) render() string {
 	}
 	if m.help {
 		layers = append(layers, m.renderHelp())
+	}
+	if m.prompt != nil {
+		layers = append(layers, m.renderPrompt())
 	}
 	if len(layers) > 1 {
 		return fitScreen(lipgloss.NewCompositor(layers...).Render(), m.w, m.h)

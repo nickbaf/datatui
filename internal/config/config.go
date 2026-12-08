@@ -1,6 +1,7 @@
 // Package config reads and writes datatui's settings file: a small JSON
 // document at os.UserConfigDir()/datatui/config.json, or at the path in the
-// DATATUI_CONFIG environment variable.
+// DATATUI_CONFIG environment variable. It holds the field roles and the
+// favorites.
 package config
 
 import (
@@ -30,8 +31,15 @@ func (r Roles) Empty() bool { return len(r.Level) == 0 && len(r.Time) == 0 && le
 // Config is the settings file. Keys this version does not know are kept
 // when the file is saved again.
 type Config struct {
-	Roles Roles
-	other map[string]json.RawMessage
+	Roles     Roles
+	Favorites []Favorite
+	// Warnings lists favorites that were skipped while loading (an unknown
+	// kind, no name…). They stay in the file but are not offered.
+	Warnings []string
+
+	skippedFavs []json.RawMessage // kept as read, written back after Favorites
+	hadFavs     bool              // the file had a "favorites" key
+	other       map[string]json.RawMessage
 }
 
 // Path returns where the settings file lives.
@@ -72,6 +80,14 @@ func Load(path string) (Config, error) {
 		}
 		c.Roles = Roles{Level: clean(r.Level), Time: clean(r.Time), Msg: clean(r.Msg)}
 		delete(top, "roles")
+	}
+	if raw, ok := top["favorites"]; ok {
+		favs, skipped, warns, err := loadFavorites(raw)
+		if err != nil {
+			return Config{}, fmt.Errorf("%s: bad \"favorites\": %w", path, err)
+		}
+		c.Favorites, c.skippedFavs, c.Warnings, c.hadFavs = favs, skipped, warns, true
+		delete(top, "favorites")
 	}
 	if len(top) > 0 {
 		c.other = top
@@ -129,6 +145,16 @@ func Save(path string, c Config) error {
 		return s
 	}
 	top["roles"] = Roles{Level: nz(c.Roles.Level), Time: nz(c.Roles.Time), Msg: nz(c.Roles.Msg)}
+	if len(c.Favorites) > 0 || len(c.skippedFavs) > 0 || c.hadFavs {
+		favs := make([]any, 0, len(c.Favorites)+len(c.skippedFavs))
+		for _, f := range c.Favorites {
+			favs = append(favs, f)
+		}
+		for _, r := range c.skippedFavs {
+			favs = append(favs, r)
+		}
+		top["favorites"] = favs
+	}
 	b, err := json.MarshalIndent(top, "", "  ")
 	if err != nil {
 		return err

@@ -44,15 +44,16 @@ Lines flow in one direction: **source → ingest → store → ui**.
 
 | Package | Role |
 |---|---|
-| `main.go` | Command line: reads flags, picks sources (stdin, files, `k8s`, `docker`) and starts the UI. |
-| `internal/source` | Where lines come from: `Stdin`, `File` (follows and survives log rotation), `MergedFiles` (several files merged by timestamp), `K8s` (via client-go, picks up new pods) and `Docker` (via the `docker` CLI). Each source pushes lines into a `Sink`. |
+| `main.go`, `favcmd.go` | Command line: reads flags, picks sources (stdin, files, `k8s`, `docker`, `cmd`, `@favorite`) and starts the UI, or the start screen when there is nothing to open; `datatui fav ...` manages favorites. |
+| `internal/source` | Where lines come from: `Stdin`, `File` (follows and survives log rotation), `MergedFiles` (several files merged by timestamp), `K8s` (via client-go, picks up new pods; `Client` takes a fake clientset in tests), `Docker` (via the `docker` CLI; `Bin` points at a fake one in tests) and `Command` (runs a program in its own process group and reads its stdout and stderr; `StopCommands` stops them on exit). Each source pushes lines into a `Sink`. |
+| `internal/favorites` | Turns saved favorites into sources and back (`Sources`, `FromSources`), and describes them for the start screen and `datatui fav list`. |
 | `internal/ingest` | The `Pipeline`: batches raw lines, parses them in parallel, keeps lines from several sources in time order with a short reorder window, assigns each line a message pattern, and appends to the store. |
 | `internal/parse` | Turns one raw line into an `Entry`. JSON and logfmt fields are read lazily and without copying (`walkJSON`, `findJSON`, `walkLogfmt`), so lines nobody looks at stay cheap. `SetRoleKeys` adds preferred keys for the level, time and message; `Entry.Reparse` applies a change to stored lines (the UI does this through `Pipeline.Reparse` and `Store.Rebuild`, copy-on-write). |
 | `internal/query` | The filter language (`level>=warn -msg:health`): tokenizing, parsing, matching and highlight ranges. |
 | `internal/store` | Append-only, chunked in-memory store. The UI reads from cheap `Snapshot` views while ingest keeps writing; old rows are evicted past `--max-lines`. Also keeps per-field statistics for the sidebar. |
-| `internal/config` | The settings file (`config.json` in the user config dir, or `$DATATUI_CONFIG`): field roles chosen in the app. Written atomically; a bad file is reported and ignored. Tests always point `DATATUI_CONFIG` at a temporary path. |
+| `internal/config` | The settings file (`config.json` in the user config dir, or `$DATATUI_CONFIG`): field roles chosen in the app and favorites. Written atomically; a bad file is reported, ignored and never overwritten; favorites it cannot use are skipped with a warning but kept. Tests always point `DATATUI_CONFIG` at a temporary path. |
 | `internal/patterns` | A simplified [Drain](https://jiemingzhu.github.io/pub/pjhe_icws2017.pdf) miner that groups messages into templates like `connection to <*> failed`. |
-| `internal/ui` | The Bubble Tea app: model, input handling, rendering, overlays (help, palette, detail), the k8s/docker picker and background jobs. `ui_test.go` has a small harness (`newHarness`, `key`, `typeText`, `click`, `screen`) for driving the app in tests. |
+| `internal/ui` | The Bubble Tea app: model, input handling, rendering, overlays (help, palette, detail, prompts), the start screen (`launcher.go`), favorites (`favorites.go`), the k8s/docker picker and background jobs. `ui_test.go` has a small harness (`newHarness`, `key`, `typeText`, `click`, `screen`) for driving the app in tests. |
 
 ## Tests
 
