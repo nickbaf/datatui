@@ -97,14 +97,15 @@ goreleaser release --snapshot --clean   # output in dist/ (git-ignored)
 ### Homebrew tap (optional)
 
 The release also generates a Homebrew cask for `nickbaf/homebrew-tap`, so
-users can `brew install nickbaf/tap/datatui`. Pushing to another repository
-needs its own token, so this step is **off unless you set it up**:
+users can `brew install nickbaf/tap/datatui`. GoReleaser pushes it over SSH
+with a deploy key that can write only to the tap:
 
-1. Create the public repository `nickbaf/homebrew-tap`.
-2. Create a fine-grained personal access token with **Contents: read and write**
-   on that repository only.
-3. Save it in this repository as the Actions secret `HOMEBREW_TAP_GITHUB_TOKEN`
-   (Settings → Secrets and variables → Actions).
+1. The public repository `nickbaf/homebrew-tap` holds the casks.
+2. An SSH key pair: the public half is a deploy key on the tap with write
+   access, the private half is the Actions secret `HOMEBREW_TAP_SSH_KEY` here.
+   To rotate it: `ssh-keygen -t ed25519 -N "" -f key`, then
+   `gh repo deploy-key add key.pub -R nickbaf/homebrew-tap --allow-write` and
+   `gh secret set HOMEBREW_TAP_SSH_KEY -R nickbaf/datatui < key`.
 
 Without the secret the release still succeeds; GoReleaser just skips pushing
 the cask (`skip_upload` in `.goreleaser.yaml`).

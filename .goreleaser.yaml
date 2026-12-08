@@ -92,7 +92,11 @@ homebrew_casks:
     repository:
       owner: nickbaf
       name: homebrew-tap
-      token: '{{ index .Env "HOMEBREW_TAP_GITHUB_TOKEN" }}'
+      branch: main
+      # Pushed over SSH with a deploy key that can write only to the tap.
+      git:
+        url: git@github.com:nickbaf/homebrew-tap.git
+        private_key: '{{ index .Env "HOMEBREW_TAP_SSH_KEY" }}'
     directory: Casks
     homepage: https://github.com/nickbaf/datatui
     description: Explore JSON logs from Kubernetes, Docker, files or pipes in the terminal
@@ -101,8 +105,8 @@ homebrew_casks:
       name: goreleaserbot
       email: bot@goreleaser.com
     commit_msg_template: 'datatui {{ .Tag }}'
-    # Only push the cask when the tap token secret is configured.
-    skip_upload: '{{ if index .Env "HOMEBREW_TAP_GITHUB_TOKEN" }}false{{ else }}true{{ end }}'
+    # Only push the cask when the tap deploy key secret is configured.
+    skip_upload: '{{ if index .Env "HOMEBREW_TAP_SSH_KEY" }}false{{ else }}true{{ end }}'
     hooks:
       post:
         # The binaries are not signed or notarized, so Gatekeeper would block
