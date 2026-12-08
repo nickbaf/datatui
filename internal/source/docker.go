@@ -82,7 +82,10 @@ func (d *Docker) Run(ctx context.Context, sink Sink) error {
 			// Don't let a child that keeps the pipe open hang Wait forever.
 			cmd.WaitDelay = 2 * time.Second
 			pr, pw := io.Pipe()
-			cmd.Stdout, cmd.Stderr = pw, pw
+			// stderr still shows as log rows (containers log there), but keep
+			// its tail so a failing "docker logs" can be reported as an error.
+			errTail := &tailBuf{max: 512}
+			cmd.Stdout, cmd.Stderr = pw, io.MultiWriter(errTail, pw)
 			if err := cmd.Start(); err != nil {
 				sink.Event(Event{Source: name, Text: err.Error(), Err: true})
 				return
@@ -92,7 +95,7 @@ func (d *Docker) Run(ctx context.Context, sink Sink) error {
 			// process's output open.
 			stop := context.AfterFunc(ctx, func() { pr.CloseWithError(ctx.Err()) })
 			defer stop()
-			readLines(ctx, pr, func(text string) {
+			err := readLines(ctx, pr, func(text string) {
 				at := time.Now()
 				if t, rest, ok := splitTimestamp(text); ok {
 					at, text = t, rest
@@ -101,10 +104,44 @@ func (d *Docker) Run(ctx context.Context, sink Sink) error {
 			})
 			// Unblock the copier if we stopped early (ctx done or read error).
 			pr.Close()
+			if err != nil && ctx.Err() == nil {
+				msg := "docker logs: " + err.Error()
+				if last := errTail.lastLine(); last != "" {
+					msg = "docker logs: " + last + " (" + err.Error() + ")"
+				}
+				sink.Event(Event{Source: name, Text: msg, Err: true})
+				return
+			}
 			sink.Event(Event{Source: name, Text: "log stream ended"})
 		}(n)
 	}
 	sink.Event(Event{Source: "docker", Text: fmt.Sprintf("following %d containers", len(names))})
 	wg.Wait()
 	return nil
+}
+
+// tailBuf keeps the last max bytes written to it. It is written by the
+// exec copier goroutine and read after the process exits.
+type tailBuf struct {
+	mu  sync.Mutex
+	max int
+	b   []byte
+}
+
+func (t *tailBuf) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	t.b = append(t.b, p...)
+	if len(t.b) > t.max {
+		t.b = append(t.b[:0], t.b[len(t.b)-t.max:]...)
+	}
+	t.mu.Unlock()
+	return len(p), nil
+}
+
+// lastLine returns the last non-empty line written, trimmed.
+func (t *tailBuf) lastLine() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	lines := strings.Split(strings.TrimSpace(string(t.b)), "\n")
+	return strings.TrimSpace(lines[len(lines)-1])
 }

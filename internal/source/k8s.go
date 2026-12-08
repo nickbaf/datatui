@@ -3,6 +3,7 @@ package source
 import (
 	"context"
 	"fmt"
+	"os"
 	"regexp"
 	"sort"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/kubernetes"
@@ -27,7 +29,7 @@ type K8s struct {
 	Pods      []string       // explicit pod names (overrides PodRe if set)
 	Container string         // container name filter ("" = all)
 	Since     time.Duration  // how far back to start (0 = 10m)
-	Tail      int64          // lines per container to start with (-1 = all within Since)
+	Tail      int64          // lines per container to start with (-1 = all within Since, 0 = none)
 
 	retry time.Duration // pause before re-opening an ended log stream (0 = 2s)
 }
@@ -46,6 +48,21 @@ func KubeContexts() (names []string, current string, err error) {
 	cfg, err := rules.Load()
 	if err != nil {
 		return nil, "", err
+	}
+	if len(cfg.Contexts) == 0 {
+		// A missing kubeconfig loads as an empty config with no error; say
+		// so instead of offering an empty list.
+		paths := rules.GetLoadingPrecedence()
+		var found []string
+		for _, f := range paths {
+			if _, serr := os.Stat(f); serr == nil {
+				found = append(found, f)
+			}
+		}
+		if len(found) == 0 {
+			return nil, "", fmt.Errorf("no kubeconfig found (looked in %s)", strings.Join(paths, ", "))
+		}
+		return nil, "", fmt.Errorf("no contexts in kubeconfig (%s)", strings.Join(found, ", "))
 	}
 	for n := range cfg.Contexts {
 		names = append(names, n)
@@ -156,11 +173,27 @@ func (k *K8s) run(ctx context.Context, cs kubernetes.Interface, defNS string, si
 		since = 10 * time.Minute
 	}
 
-	var mu sync.Mutex
-	active := map[string]context.CancelFunc{} // ns/pod/container → cancel
+	// streamHandle identifies one running container stream, so a stream that
+	// exits late cannot remove the entry of a newer stream with the same id.
+	type streamHandle struct{ cancel context.CancelFunc }
+	var (
+		mu     sync.Mutex
+		wg     sync.WaitGroup
+		active = map[string]*streamHandle{} // ns/pod/container → stream
+	)
 	multiNS := k.AllNS
+	// Never return while streams are still sending to sink.
+	defer func() {
+		mu.Lock()
+		for id, h := range active {
+			h.cancel()
+			delete(active, id)
+		}
+		mu.Unlock()
+		wg.Wait()
+	}()
 
-	start := func(p *corev1.Pod) {
+	start := func(p *corev1.Pod, since time.Duration) {
 		statuses := map[string]bool{}
 		for _, s := range append(p.Status.ContainerStatuses, p.Status.InitContainerStatuses...) {
 			statuses[s.Name] = s.State.Running != nil || s.State.Terminated != nil
@@ -182,7 +215,8 @@ func (k *K8s) run(ctx context.Context, cs kubernetes.Interface, defNS string, si
 				continue
 			}
 			cctx, cancel := context.WithCancel(ctx)
-			active[id] = cancel
+			h := &streamHandle{cancel: cancel}
+			active[id] = h
 			mu.Unlock()
 
 			label := p.Name
@@ -192,27 +226,75 @@ func (k *K8s) run(ctx context.Context, cs kubernetes.Interface, defNS string, si
 			if multiNS {
 				label = p.Namespace + "/" + label
 			}
-			go func(pod, ns, container, label, id string) {
+			wg.Add(1)
+			go func(pod, ns, container, label, id string, since time.Duration) {
+				defer wg.Done()
 				defer func() {
+					cancel()
 					mu.Lock()
-					delete(active, id)
+					if active[id] == h {
+						delete(active, id)
+					}
 					mu.Unlock()
 				}()
 				k.stream(cctx, cs, ns, pod, container, label, since, sink)
-			}(p.Name, p.Namespace, c, label, id)
+			}(p.Name, p.Namespace, c, label, id, since)
+		}
+	}
+	// stopPod cancels every container stream of a deleted pod.
+	stopPod := func(p *corev1.Pod) {
+		prefix := p.Namespace + "/" + p.Name + "/"
+		mu.Lock()
+		for id, h := range active {
+			if strings.HasPrefix(id, prefix) {
+				h.cancel()
+				delete(active, id)
+			}
+		}
+		mu.Unlock()
+	}
+	// pause waits d (or until ctx is done) and reports whether to go on.
+	pause := func(d time.Duration) bool {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(d):
+			return true
 		}
 	}
 
+	// The first list and watch fail hard (bad selector, RBAC); once running,
+	// errors are treated as transient and retried with backoff so a brief
+	// API outage does not end pod discovery.
+	first := true
+	backoff := time.Second
+	retryErr := func(what string, err error) bool {
+		sink.Event(Event{Source: "k8s", Text: what + ": " + err.Error() + " (retrying)", Err: true})
+		ok := pause(backoff)
+		if backoff < 30*time.Second {
+			backoff *= 2
+		}
+		return ok
+	}
 	for {
 		l, err := cs.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{LabelSelector: k.Selector})
 		if err != nil {
-			sink.Event(Event{Source: "k8s", Text: "list pods: " + err.Error(), Err: true})
-			return err
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if first {
+				sink.Event(Event{Source: "k8s", Text: "list pods: " + err.Error(), Err: true})
+				return err
+			}
+			if !retryErr("list pods", err) {
+				return ctx.Err()
+			}
+			continue
 		}
 		n := 0
 		for i := range l.Items {
 			if k.wantPod(l.Items[i].Name) {
-				start(&l.Items[i])
+				start(&l.Items[i], since)
 				n++
 			}
 		}
@@ -220,9 +302,20 @@ func (k *K8s) run(ctx context.Context, cs kubernetes.Interface, defNS string, si
 
 		w, err := cs.CoreV1().Pods(ns).Watch(ctx, metav1.ListOptions{LabelSelector: k.Selector, ResourceVersion: l.ResourceVersion})
 		if err != nil {
-			sink.Event(Event{Source: "k8s", Text: "watch: " + err.Error(), Err: true})
-			return err
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if first {
+				sink.Event(Event{Source: "k8s", Text: "watch: " + err.Error(), Err: true})
+				return err
+			}
+			if !retryErr("watch", err) {
+				return ctx.Err()
+			}
+			continue
 		}
+		first = false
+		backoff = time.Second
 	events:
 		for {
 			var ev watch.Event
@@ -245,11 +338,12 @@ func (k *K8s) run(ctx context.Context, cs kubernetes.Interface, defNS string, si
 				mu.Lock()
 				_, had := active[p.Namespace+"/"+p.Name+"/"+firstContainer(p)]
 				mu.Unlock()
-				start(p)
+				start(p, since)
 				if !had && ev.Type == watch.Added {
 					sink.Event(Event{Source: p.Name, Text: "pod added"})
 				}
 			case watch.Deleted:
+				stopPod(p)
 				sink.Event(Event{Source: p.Name, Text: "pod deleted"})
 			}
 		}
@@ -259,10 +353,8 @@ func (k *K8s) run(ctx context.Context, cs kubernetes.Interface, defNS string, si
 		// Watch expired; relist and continue. Pause briefly so a watch that
 		// keeps closing straight away cannot spin the API server.
 		since = 30 * time.Second
-		select {
-		case <-ctx.Done():
+		if !pause(time.Second) {
 			return ctx.Err()
-		case <-time.After(time.Second):
 		}
 	}
 }
@@ -284,12 +376,13 @@ func (k *K8s) stream(ctx context.Context, cs kubernetes.Interface, ns, pod, cont
 		retry = 2 * time.Second
 	}
 	opts := &corev1.PodLogOptions{Container: container, Follow: true, Timestamps: true, SinceSeconds: &secs}
-	if k.Tail >= 0 && k.Tail != 0 {
+	if k.Tail >= 0 {
 		t := k.Tail
 		opts.TailLines = &t
 	}
 	backoff := time.Second
 	for attempt := 0; ctx.Err() == nil; attempt++ {
+		opened := time.Now()
 		rc, err := cs.CoreV1().Pods(ns).GetLogs(pod, opts).Stream(ctx)
 		if err != nil {
 			if attempt == 0 || attempt%10 == 0 {
@@ -302,6 +395,10 @@ func (k *K8s) stream(ctx context.Context, cs kubernetes.Interface, ns, pod, cont
 			}
 			if backoff < 10*time.Second {
 				backoff *= 2
+			}
+			// Stop retrying once the pod is gone.
+			if _, gerr := cs.CoreV1().Pods(ns).Get(ctx, pod, metav1.GetOptions{}); apierrors.IsNotFound(gerr) {
+				return
 			}
 			continue
 		}
@@ -321,6 +418,11 @@ func (k *K8s) stream(ctx context.Context, cs kubernetes.Interface, ns, pod, cont
 		// Stream ended (container restarted or log rotated): resume from last.
 		if !last.IsZero() {
 			mt := metav1.NewTime(last.Add(time.Nanosecond))
+			opts.SinceTime, opts.SinceSeconds, opts.TailLines = &mt, nil, nil
+		} else if opts.TailLines != nil && *opts.TailLines == 0 {
+			// --tail 0 saw nothing: resume from when that stream opened
+			// rather than asking for zero lines again.
+			mt := metav1.NewTime(opened)
 			opts.SinceTime, opts.SinceSeconds, opts.TailLines = &mt, nil, nil
 		}
 		select {
