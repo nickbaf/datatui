@@ -164,6 +164,7 @@ type Model struct {
 	reparseCancel context.CancelFunc
 	reparsing     bool
 	reparseNote   string
+	saver         *roleSaver      // orders saves of the roles to the config file
 	colsUser      bool            // the user chose the columns
 	hintOff       map[string]bool // dismissed role hints
 	pendingWarn   string          // Options.Warning, held back by the splash

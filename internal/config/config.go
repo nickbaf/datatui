@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -50,7 +51,7 @@ func Path() (string, error) {
 // configuration and an error, so callers can warn and carry on.
 func Load(path string) (Config, error) {
 	var c Config
-	b, err := os.ReadFile(path)
+	b, err := readFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return c, nil
 	}
@@ -76,6 +77,31 @@ func Load(path string) (Config, error) {
 		c.other = top
 	}
 	return c, nil
+}
+
+// maxSize is the largest settings file Load reads.
+const maxSize = 1 << 20
+
+// readFile reads a regular file of at most maxSize bytes. Anything else (a
+// FIFO or a device would block or never end) is an error.
+func readFile(path string) ([]byte, error) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, errors.New("not a regular file")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, maxSize+1))
+	if err == nil && len(b) > maxSize {
+		err = fmt.Errorf("too large (over %d bytes)", maxSize)
+	}
+	return b, err
 }
 
 func clean(in []string) []string {
@@ -108,6 +134,19 @@ func Save(path string, c Config) error {
 		return err
 	}
 	b = append(b, '\n')
+	// Write through a symlink (a config kept with dotfiles, say) to the
+	// file it points to, rather than replacing the link.
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		path = real
+	} else if fi, lerr := os.Lstat(path); lerr == nil && fi.Mode()&fs.ModeSymlink != 0 {
+		// A dangling link: write to where it points.
+		if dest, rerr := os.Readlink(path); rerr == nil {
+			if !filepath.IsAbs(dest) {
+				dest = filepath.Join(filepath.Dir(path), dest)
+			}
+			path = dest
+		}
+	}
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err

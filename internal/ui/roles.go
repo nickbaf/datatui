@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -108,15 +109,38 @@ func (m *Model) saveRoles() tea.Cmd {
 		return nil
 	}
 	l, t, ms := parse.RoleKeys()
+	if m.saver == nil {
+		m.saver = &roleSaver{}
+	}
+	sv := m.saver
+	sv.issued++
+	seq := sv.issued
 	return func() tea.Msg {
-		// Keep any other settings in the file.
+		// Commands run concurrently: write one at a time, and never an
+		// older choice over a newer one.
+		sv.mu.Lock()
+		defer sv.mu.Unlock()
+		if seq < sv.saved {
+			return rolesSavedMsg{}
+		}
+		sv.saved = seq
+		// Keep any other settings in the file. One that cannot be read is
+		// left alone rather than replaced (its other settings would be lost).
 		c, err := config.Load(path)
 		if err != nil {
-			c = config.Config{}
+			return rolesSavedMsg{err}
 		}
 		c.Roles = config.Roles{Level: l, Time: t, Msg: ms}
 		return rolesSavedMsg{config.Save(path, c)}
 	}
+}
+
+// roleSaver orders the saves of the roles. issued is only touched on the UI
+// goroutine; saved is guarded by mu.
+type roleSaver struct {
+	mu     sync.Mutex
+	issued int
+	saved  int
 }
 
 // startReparse cancels any running re-parse and starts a new one in the
@@ -219,7 +243,9 @@ func isAnyRoleKey(key string) bool {
 // pane) rather than a field; key is then the field it came from, and the
 // only item offered is to stop using it.
 func (m *Model) roleItems(key string, synth parse.Role) []menuItem {
-	if key == "" {
+	// Role keys are trimmed when set, so a key with surrounding spaces
+	// could never be matched.
+	if key == "" || strings.TrimSpace(key) != key {
 		return nil
 	}
 	var items []menuItem
