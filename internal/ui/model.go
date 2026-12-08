@@ -57,6 +57,10 @@ type Options struct {
 	RolesFromFlags bool
 	// Warning is shown as an error toast at startup (a bad config file…).
 	Warning string
+	// Logo shows the faded mascot image in the sidebar's bottom-left corner
+	// with kitty graphics. Only set it when LogoSupported says the terminal
+	// can show it, and run the program with tea.WithFilter(LogoFilter).
+	Logo bool
 }
 
 // Model is the root Bubble Tea model.
@@ -168,6 +172,12 @@ type Model struct {
 	colsUser      bool            // the user chose the columns
 	hintOff       map[string]bool // dismissed role hints
 	pendingWarn   string          // Options.Warning, held back by the splash
+	// Corner logo: the size the last frame wanted and the size of the
+	// terminal's placement; whether the image was sent, whether a command
+	// for it is still on its way, and whether it was deleted for quitting.
+	logoWant, logoPlaced         logoSize
+	logoSent, logoBusy, logoGone bool
+	logoFirst                    time.Time // when a frame first wanted the logo
 }
 
 type patRow struct {
@@ -747,7 +757,11 @@ type toastMsg struct {
 // ---------- update ----------
 
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if _, ok := msg.(logoMsg); ok {
+		return m, m.logoUpdate(msg, nil)
+	}
 	_, cmd := m.update(msg)
+	cmd = m.logoUpdate(msg, cmd)
 	if m.pendingWarn != "" && m.splash == nil {
 		m.flash(m.pendingWarn, true)
 		m.pendingWarn = ""

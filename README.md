@@ -183,6 +183,10 @@ datatui docker [CONTAINER...]    Docker
 
 The `--…-field` flags apply to this run only and are not saved.
 
+In kitty and Ghostty (cmux too), a faded copy of the logo sits in the bottom
+left corner of the sidebar when there is room for it. Set `DATATUI_NO_LOGO=1`
+to hide it. It is never shown inside tmux or screen, or with `NO_COLOR` set.
+
 ## When detection gets it wrong
 
 datatui finds the level, time and message on its own for the usual key names

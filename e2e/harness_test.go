@@ -97,7 +97,7 @@ func start(t *testing.T, o startOpts, args ...string) *term {
 	}
 
 	cmd := exec.Command(binPath, args...)
-	cmd.Env = append(os.Environ(), "TERM=xterm-256color", "COLORTERM=truecolor", "NO_COLOR=", "LANG=en_US.UTF-8")
+	cmd.Env = append(os.Environ(), "TERM=xterm-256color", "COLORTERM=truecolor", "NO_COLOR=", "LANG=en_US.UTF-8", "DATATUI_NO_LOGO=1")
 	if o.splash {
 		cmd.Env = append(cmd.Env, "DATATUI_NO_SPLASH=")
 	} else {

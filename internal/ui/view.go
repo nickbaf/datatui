@@ -1012,11 +1012,30 @@ func (m *Model) renderSidebar(l layout) []string {
 	}
 	sample := m.stats.sampled
 	split := seg(st().Foreground(cBorder), "│", nil)
+	// The faded logo sits in the bottom-left corner when the sidebar has
+	// room to spare below its last item (and two blank rows above it). It is
+	// drawn only once the terminal's placement has its size (see logoUpdate).
+	var logo []string
+	logoTop := -1
+	if m.opts.Logo {
+		m.logoWant = cornerLogoSize(w, l.mainH-(len(items)-m.sideScroll))
+		if m.logoFirst.IsZero() && m.logoWant != (logoSize{}) {
+			m.logoFirst = time.Now()
+		}
+		if m.logoWant != (logoSize{}) && m.logoWant == m.logoPlaced && !m.logoBusy && !m.logoGone {
+			logo = logoRows(m.logoWant)
+			logoTop = l.mainH - len(logo)
+		}
+	}
 	for row := 0; row < l.mainH; row++ {
 		i := m.sideScroll + row
 		y := l.mainY + row
 		m.addZone(zone{x: l.sideW - 1, y: y, w: 1, h: 1, kind: zSidebarSplit})
 		if i >= len(items) {
+			if logoTop >= 0 && row >= logoTop {
+				out[row] = " " + logo[row-logoTop] + strings.Repeat(" ", w-1-m.logoWant.cols) + split
+				continue
+			}
 			out[row] = strings.Repeat(" ", w) + split
 			continue
 		}

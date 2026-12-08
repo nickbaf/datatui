@@ -56,6 +56,8 @@ COMMON FLAGS
   -q FILTER       start with a filter, e.g. -q 'level>=warn -msg:health'
   --max-lines N   keep at most N lines in memory (default 5000000)
   --no-splash     skip the startup logo (or set DATATUI_NO_SPLASH=1)
+                  DATATUI_NO_LOGO=1 hides the faded logo image in the sidebar
+                  corner (shown only in kitty and Ghostty)
 
 FIELD ROLES (when level, time or message detection misses a field)
   --level-field KEYS   fields that hold the level, e.g. --level-field sev
@@ -138,6 +140,7 @@ func run(args []string) error {
 	}
 
 	opts := ui.Options{Filter: *q, Version: version, Splash: !*noSplash && !envTrue("DATATUI_NO_SPLASH")}
+	opts.Logo = ui.LogoSupported(os.Getenv) && term.IsTerminal(os.Stdout.Fd())
 	setFlags := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { setFlags[f.Name] = true })
 	applyRoles(&opts, setFlags, *levelField, *timeField, *msgField)
@@ -212,7 +215,11 @@ func run(args []string) error {
 	miner := patterns.NewMiner(0.5)
 	pipe := ingest.New(st, miner)
 	m := ui.New(ctx, st, miner, pipe, opts)
-	p := tea.NewProgram(m)
+	var popts []tea.ProgramOption
+	if opts.Logo {
+		popts = append(popts, tea.WithFilter(ui.LogoFilter))
+	}
+	p := tea.NewProgram(m, popts...)
 	// Bubble Tea handles SIGINT and SIGTERM. Quit the same way on SIGHUP
 	// (kill -HUP, tmux kill-pane) and SIGQUIT so the terminal is restored
 	// instead of the runtime killing the process mid alt-screen.

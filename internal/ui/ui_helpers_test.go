@@ -24,6 +24,7 @@ import (
 // itself and discards the ones commands produce.
 func TestMain(m *testing.M) {
 	tickInterval = time.Microsecond
+	logoSettle = 0
 	clipScreen = false
 	// The UI only saves to Options.ConfigPath, but make sure nothing can
 	// reach the user's real config from these tests.
