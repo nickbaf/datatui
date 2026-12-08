@@ -28,7 +28,7 @@ type K8s struct {
 	PodRe     *regexp.Regexp // pod name filter (nil = all)
 	Pods      []string       // explicit pod names (overrides PodRe if set)
 	Container string         // container name filter ("" = all)
-	Since     time.Duration  // how far back to start (0 = 10m)
+	Since     time.Duration  // how far back to start (0 = 10m, negative = all history)
 	Tail      int64          // lines per container to start with (-1 = all within Since, 0 = none)
 
 	retry time.Duration // pause before re-opening an ended log stream (0 = 2s)
@@ -367,15 +367,18 @@ func firstContainer(p *corev1.Pod) string {
 }
 
 func (k *K8s) stream(ctx context.Context, cs kubernetes.Interface, ns, pod, container, label string, since time.Duration, sink Sink) {
-	secs := int64(since.Seconds())
-	if secs < 1 {
-		secs = 1 // the API rejects sinceSeconds <= 0
-	}
 	retry := k.retry
 	if retry <= 0 {
 		retry = 2 * time.Second
 	}
-	opts := &corev1.PodLogOptions{Container: container, Follow: true, Timestamps: true, SinceSeconds: &secs}
+	opts := &corev1.PodLogOptions{Container: container, Follow: true, Timestamps: true}
+	if since >= 0 { // negative = the whole log history
+		secs := int64(since.Seconds())
+		if secs < 1 {
+			secs = 1 // the API rejects sinceSeconds <= 0
+		}
+		opts.SinceSeconds = &secs
+	}
 	if k.Tail >= 0 {
 		t := k.Tail
 		opts.TailLines = &t

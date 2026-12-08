@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -15,7 +16,8 @@ import (
 // with any context the CLI is configured for (Docker Desktop, colima, remote).
 type Docker struct {
 	Containers []string // names or ids; empty = all running
-	Since      string   // e.g. "10m"
+	Since      string   // docker logs --since value, e.g. "10m"; "0" = all history ("" = 10m)
+	Tail       int64    // lines per container to start with (<= 0 = all within Since)
 }
 
 func (d *Docker) Name() string { return "docker" }
@@ -78,7 +80,11 @@ func (d *Docker) Run(ctx context.Context, sink Sink) error {
 		wg.Add(1)
 		go func(name string) {
 			defer wg.Done()
-			cmd := exec.CommandContext(ctx, dockerBin, "logs", "-f", "--timestamps", "--since", since, name)
+			args := []string{"logs", "-f", "--timestamps", "--since", since}
+			if d.Tail > 0 {
+				args = append(args, "--tail", strconv.FormatInt(d.Tail, 10))
+			}
+			cmd := exec.CommandContext(ctx, dockerBin, append(args, name)...)
 			// Don't let a child that keeps the pipe open hang Wait forever.
 			cmd.WaitDelay = 2 * time.Second
 			pr, pw := io.Pipe()
