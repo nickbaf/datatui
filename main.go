@@ -35,6 +35,7 @@ USAGE
 COMMON FLAGS
   -q FILTER       start with a filter, e.g. -q 'level>=warn -msg:health'
   --max-lines N   keep at most N lines in memory (default 5000000)
+  --no-splash     skip the startup logo (or set DATATUI_NO_SPLASH=1)
 
 K8S FLAGS
   --context NAME  kube context (default: current)
@@ -65,6 +66,7 @@ func run(args []string) error {
 	maxLines := fs.Int("max-lines", 5_000_000, "max lines kept in memory")
 	follow := fs.Bool("f", false, "follow files")
 	showVersion := fs.Bool("version", false, "print version")
+	noSplash := fs.Bool("no-splash", false, "skip the startup logo")
 	kctx := fs.String("context", "", "kube context")
 	ns := fs.String("n", "", "namespace")
 	fs.StringVar(ns, "namespace", "", "namespace")
@@ -97,7 +99,7 @@ func run(args []string) error {
 		return nil
 	}
 
-	opts := ui.Options{Filter: *q}
+	opts := ui.Options{Filter: *q, Version: version, Splash: !*noSplash && !envTrue("DATATUI_NO_SPLASH")}
 	var srcs []source.Source
 	switch sub {
 	case "k8s", "kube":
@@ -197,6 +199,16 @@ func friendlyErr(err error) error {
 		return fmt.Errorf("no terminal available; datatui needs an interactive terminal (%w)", err)
 	}
 	return err
+}
+
+// envTrue reports whether an on/off environment variable is switched on
+// (anything but empty, 0, false, no or off).
+func envTrue(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(name))) {
+	case "", "0", "false", "no", "off":
+		return false
+	}
+	return true
 }
 
 func nonEmpty(s, def string) string {

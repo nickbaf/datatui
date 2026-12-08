@@ -296,13 +296,26 @@ func (m *Model) View() tea.View {
 		return v
 	}
 	m.zones = m.zones[:0]
-	if m.w < minWidth || m.h < minHeight {
-		v.Content = m.renderTooSmall()
+	if m.splashActive() {
+		// The app frame only shows through once the dissolve starts.
+		base := ""
+		if m.splash.elapsed > splashHold {
+			base = m.render()
+		}
+		v.Content = renderSplash(base, m.w, m.h, m.opts.Version, m.splash.elapsed)
 		return v
 	}
+	v.Content = m.render()
+	return v
+}
+
+// render draws the app screen: exactly m.h lines.
+func (m *Model) render() string {
+	if m.w < minWidth || m.h < minHeight {
+		return m.renderTooSmall()
+	}
 	if m.mode == modePicker && m.opts.Picker != nil {
-		v.Content = fitScreen(m.opts.Picker.view(m), m.w, m.h)
-		return v
+		return fitScreen(m.opts.Picker.view(m), m.w, m.h)
 	}
 
 	l := m.layout()
@@ -354,11 +367,9 @@ func (m *Model) View() tea.View {
 		layers = append(layers, m.renderHelp())
 	}
 	if len(layers) > 1 {
-		v.Content = fitScreen(lipgloss.NewCompositor(layers...).Render(), m.w, m.h)
-	} else {
-		v.Content = base
+		return fitScreen(lipgloss.NewCompositor(layers...).Render(), m.w, m.h)
 	}
-	return v
+	return base
 }
 
 // Below this size the layout cannot fit; a short notice is shown instead.

@@ -136,7 +136,9 @@ class Term:
         self.last_out = time.time()
         e = dict(os.environ)
         e.update({"TERM": "xterm-256color", "COLORTERM": "truecolor", "TZ": "UTC",
-                  "LANG": "en_US.UTF-8", "NO_COLOR": ""})
+                  "LANG": "en_US.UTF-8", "NO_COLOR": "",
+                  # Screenshots need the app at once, not the startup splash.
+                  "DATATUI_NO_SPLASH": "1"})
         e.pop("NO_COLOR")
         if env:
             e.update(env)

@@ -77,6 +77,9 @@ type startOpts struct {
 	keepStdinOpen bool
 	// dir is the working directory (default: a fresh temp dir).
 	dir string
+	// splash keeps the startup splash. Off by default (DATATUI_NO_SPLASH=1)
+	// so tests see the app at once.
+	splash bool
 }
 
 // start launches the binary with args inside a fixed-size pty.
@@ -92,6 +95,11 @@ func start(t *testing.T, o startOpts, args ...string) *term {
 
 	cmd := exec.Command(binPath, args...)
 	cmd.Env = append(os.Environ(), "TERM=xterm-256color", "COLORTERM=truecolor", "NO_COLOR=", "LANG=en_US.UTF-8")
+	if o.splash {
+		cmd.Env = append(cmd.Env, "DATATUI_NO_SPLASH=")
+	} else {
+		cmd.Env = append(cmd.Env, "DATATUI_NO_SPLASH=1")
+	}
 	cmd.Dir = o.dir
 	if cmd.Dir == "" {
 		cmd.Dir = t.TempDir()
