@@ -155,8 +155,16 @@ func checkEntry(t *testing.T, line string, e *Entry) {
 	if v, ok := e.Get("msg"); ok != (e.Msg != "" || e.mk >= 0) || (ok && v != e.Msg) {
 		t.Fatalf("Get(msg) = %q,%v; Msg = %q", v, ok, e.Msg)
 	}
-	if _, ok := e.Get("time"); ok != e.HasTime {
-		t.Fatalf("Get(time) ok=%v; HasTime = %v (%q)", ok, e.HasTime, line)
+	// Get(time) is the parsed timestamp, or else a plain field named "time"
+	// whose value is not a timestamp (like an unrecognised level).
+	timeField := false
+	for _, f := range e.Fields() {
+		if f.Key == "time" {
+			timeField = true
+		}
+	}
+	if _, ok := e.Get("time"); ok != (e.HasTime || timeField) {
+		t.Fatalf("Get(time) ok=%v; HasTime = %v, time field = %v (%q)", ok, e.HasTime, timeField, line)
 	}
 	if e.Level != LevelNone {
 		if v, _ := e.Get("level"); v != e.Level.Name() {
