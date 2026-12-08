@@ -23,25 +23,77 @@ const (
 
 var levelNames = [...]string{"", "TRC", "DBG", "INF", "WRN", "ERR", "FTL"}
 
-func (l Level) Short() string { return levelNames[l] }
+func (l Level) Short() string {
+	if int(l) >= len(levelNames) {
+		return ""
+	}
+	return levelNames[l]
+}
 
-// ParseLevel maps the many spellings of a level to a Level.
+// lower writes the ASCII lower-case form of s into b and returns it, or
+// returns nil if s does not fit.
+func lower(b *[16]byte, s string) []byte {
+	if len(s) > len(b) {
+		return nil
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		b[i] = c
+	}
+	return b[:len(s)]
+}
+
+// ParseLevel maps the many spellings of a level to a Level. It knows the
+// usual names and abbreviations (log4j, zap, slog, serilog, syslog, GCP,
+// java.util.logging, glog letters), the numeric levels of pino/bunyan
+// (10..60) and syslog (0..7), and slog offsets such as "INFO+2". It does
+// not allocate.
 func ParseLevel(s string) Level {
-	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "trace", "trc", "10":
+	s = strings.TrimSpace(s)
+	var buf [16]byte
+	k := lower(&buf, s)
+	if len(k) == 0 {
+		return LevelNone
+	}
+	// slog style offsets: "INFO+2", "DEBUG-4".
+	for j := 1; j < len(k)-1; j++ {
+		if k[j] == '+' || k[j] == '-' {
+			if isDigits(string(k[j+1:])) {
+				k = k[:j]
+			}
+			break
+		}
+	}
+	switch string(k) {
+	case "trace", "trc", "verbose", "vrb", "finer", "finest", "10":
 		return LevelTrace
-	case "debug", "dbg", "d", "20", "7":
+	case "debug", "dbg", "d", "fine", "20", "7":
 		return LevelDebug
 	case "info", "inf", "i", "information", "informational", "notice", "30", "6", "5":
 		return LevelInfo
 	case "warn", "warning", "wrn", "w", "40", "4":
 		return LevelWarn
-	case "error", "err", "e", "eror", "50", "3":
+	case "error", "err", "e", "eror", "severe", "50", "3":
 		return LevelError
-	case "fatal", "ftl", "critical", "crit", "panic", "emerg", "alert", "dpanic", "60", "2", "1", "0":
+	case "fatal", "ftl", "f", "critical", "crit", "panic", "dpanic", "emerg", "emergency", "alert", "60", "2", "1", "0":
 		return LevelFatal
 	}
 	return LevelNone
+}
+
+func isDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // Format is how a line was recognised.
@@ -85,14 +137,27 @@ func (e *Entry) JSON() string {
 	return e.Raw[e.jsonAt:]
 }
 
+// consumed reports whether key is the one used for time, level or message.
+// Keys match case-insensitively, so every spelling of that key is hidden.
 func (e *Entry) consumed(key string) bool {
-	return (e.tk >= 0 && strings.EqualFold(key, timeKeys[e.tk])) ||
-		(e.lk >= 0 && strings.EqualFold(key, levelKeys[e.lk])) ||
-		(e.mk >= 0 && strings.EqualFold(key, msgKeys[e.mk]))
+	if e.tk < 0 && e.lk < 0 && e.mk < 0 {
+		return false
+	}
+	kind, i := classify(key)
+	switch kind {
+	case keyTime:
+		return i == e.tk
+	case keyLevel:
+		return i == e.lk
+	case keyMsg:
+		return i == e.mk
+	}
+	return false
 }
 
 // EachField calls fn for every field except the ones used as time, level and
-// message. The key may only be retained if copied (nested keys are reused).
+// message, in line order, until fn returns false. The key may only be
+// retained if copied (nested keys are reused).
 func (e *Entry) EachField(fn func(key, val string) bool) {
 	visit := func(k, v string, esc bool) bool {
 		if e.consumed(k) {
@@ -128,19 +193,27 @@ func (e *Entry) NumFields() int {
 	return n
 }
 
-// Get returns a field by key. Special keys: level, msg, source, time.
+// Get returns a field by key. If a key occurs more than once the first one
+// wins. A few names are special and win over a field of the same name when
+// the entry has that value: level/lvl (the parsed level), msg/message (the
+// message), source/src (where the line came from) and time (the entry time).
 func (e *Entry) Get(key string) (string, bool) {
 	switch key {
 	case "level", "lvl":
-		return e.Level.Name(), e.Level != LevelNone
+		if e.Level != LevelNone {
+			return e.Level.Name(), true
+		}
 	case "msg", "message":
 		return e.Msg, true
 	case "source", "src":
-		return e.Source, e.Source != ""
+		if e.Source != "" {
+			return e.Source, true
+		}
 	case "time":
 		return e.Time.Format(time.RFC3339Nano), true
 	}
-	if e.Format == FormatJSON {
+	switch e.Format {
+	case FormatJSON:
 		if e.consumed(key) {
 			return "", false
 		}
@@ -149,17 +222,19 @@ func (e *Entry) Get(key string) (string, bool) {
 			v = unescape(v)
 		}
 		return v, ok
+	case FormatLogfmt:
+		var val string
+		found := false
+		e.EachField(func(k, v string) bool {
+			if k == key {
+				val, found = v, true
+				return false
+			}
+			return true
+		})
+		return val, found
 	}
-	var val string
-	found := false
-	e.EachField(func(k, v string) bool {
-		if k == key {
-			val, found = v, true
-			return false
-		}
-		return true
-	})
-	return val, found
+	return "", false
 }
 
 // Name is the long lower-case name of a level.
@@ -182,18 +257,45 @@ func (l Level) Name() string {
 }
 
 var (
-	timeKeys  = []string{"time", "ts", "timestamp", "@timestamp", "t", "datetime", "date", "eventTime", "logtime"}
-	levelKeys = []string{"level", "lvl", "severity", "loglevel", "log.level", "levelname", "@level", "status_level"}
+	timeKeys  = []string{"time", "ts", "timestamp", "@timestamp", "t", "datetime", "date", "eventTime", "logtime", "timeMillis", "asctime", "time_local"}
+	levelKeys = []string{"level", "lvl", "severity", "loglevel", "log.level", "levelname", "@level", "status_level", "level_name", "severity_text", "severityText"}
 	msgKeys   = []string{"msg", "message", "@message", "event", "text", "log", "body"}
 )
 
-func indexFold(k string, set []string) int8 {
-	for i, s := range set {
-		if strings.EqualFold(k, s) {
-			return int8(i)
+const (
+	keyOther = iota
+	keyTime
+	keyLevel
+	keyMsg
+)
+
+type keyInfo struct{ kind, idx int8 }
+
+// keyTable maps the lower-case form of every special key to its list and
+// index, so a key is classified with one lookup.
+var keyTable = func() map[string]keyInfo {
+	m := map[string]keyInfo{}
+	for kind, set := range [...][]string{keyTime: timeKeys, keyLevel: levelKeys, keyMsg: msgKeys} {
+		for i, k := range set {
+			lk := strings.ToLower(k)
+			if _, dup := m[lk]; !dup {
+				m[lk] = keyInfo{int8(kind), int8(i)}
+			}
 		}
 	}
-	return -1
+	return m
+}()
+
+func classify(k string) (int8, int8) {
+	var buf [16]byte
+	b := lower(&buf, k)
+	if len(b) == 0 {
+		return keyOther, -1
+	}
+	if ki, ok := keyTable[string(b)]; ok {
+		return ki.kind, ki.idx
+	}
+	return keyOther, -1
 }
 
 // Parse parses a single line. arrival is used when the line has no timestamp.
@@ -204,15 +306,12 @@ func Parse(raw, source string, arrival time.Time) *Entry {
 	lead := len(line) - len(trimmed)
 
 	// JSON object, possibly with a prefix (e.g. "2024-01-01T.. stdout F {...}").
-	if i := strings.IndexByte(trimmed, '{'); i >= 0 && strings.HasSuffix(strings.TrimRight(trimmed, " \t"), "}") {
-		obj := trimmed[i:]
-		if walkJSON(obj, e.sniff) {
+	if i := strings.IndexByte(trimmed, '{'); i >= 0 && strings.HasSuffix(strings.TrimRight(trimmed, " \t\r\n"), "}") {
+		if walkJSON(trimmed[i:], e.sniff) {
 			e.Format = FormatJSON
 			e.jsonAt = int32(lead + i)
-			if !e.HasTime && i > 0 {
-				if t, ok := sniffTime(strings.Fields(trimmed[:i])); ok {
-					e.Time, e.HasTime = t, true
-				}
+			if i > 0 {
+				e.plain(trimmed[:i], true)
 			}
 			return e
 		}
@@ -225,146 +324,367 @@ func Parse(raw, source string, arrival time.Time) *Entry {
 		return e
 	}
 
-	// Plain text: find a leading timestamp and a level word, and keep the
-	// rest as the message.
 	e.Format = FormatPlain
-	msg := trimmed
+	e.plain(trimmed, false)
+	return e
+}
+
+// plain reads a leading timestamp and a level word from text and keeps the
+// rest as the message. For the text in front of a JSON object it only fills
+// in what the object did not have, and drops the stream/tag words container
+// runtimes add ("stdout F").
+func (e *Entry) plain(text string, prefix bool) {
+	msg := text
 	if t, n, ok := leadingTime(msg); ok {
-		e.Time, e.HasTime = t, true
+		if !e.HasTime {
+			e.Time, e.HasTime = t, true
+		}
 		msg = strings.TrimLeft(msg[n:], " \t")
 	}
-	words := strings.Fields(msg)
-	if len(words) > 5 {
-		words = words[:5]
+	if prefix {
+		msg = stripStream(msg)
 	}
-	for i, w := range words {
-		lw := strings.Trim(w, "[]():|<>")
-		if l := ParseLevel(lw); l != LevelNone && len(lw) > 1 {
-			e.Level = l
+	rest := msg
+	for i := 0; i < 5; i++ {
+		rest = strings.TrimLeft(rest, " \t")
+		if rest == "" {
+			break
+		}
+		w := rest
+		if j := strings.IndexAny(rest, " \t"); j >= 0 {
+			w, rest = rest[:j], rest[j:]
+		} else {
+			rest = ""
+		}
+		if l := plainLevel(w); l != LevelNone {
+			if e.Level == LevelNone {
+				e.Level = l
+			}
 			if i == 0 {
 				msg = strings.TrimLeft(msg[len(w):], " \t:-|")
 			}
 			break
 		}
 	}
-	e.Msg = msg
-	return e
+	if !prefix {
+		e.Msg = msg
+	} else if e.mk < 0 {
+		e.Msg = strings.TrimRight(msg, " \t")
+	}
 }
 
-// leadingTime finds a timestamp at the start of a line and its length.
-func leadingTime(s string) (time.Time, int, bool) {
-	sp := strings.IndexByte(s, ' ')
-	if sp < 0 {
-		sp = len(s)
+// stripStream drops a leading CRI "stdout F" / "stderr P" pair.
+func stripStream(s string) string {
+	w, rest, _ := strings.Cut(s, " ")
+	if w != "stdout" && w != "stderr" {
+		return s
 	}
-	if sp > 40 {
-		return time.Time{}, 0, false
+	rest = strings.TrimLeft(rest, " ")
+	if tag, after, _ := strings.Cut(rest, " "); tag == "F" || tag == "P" {
+		rest = strings.TrimLeft(after, " ")
 	}
-	// Two words first ("2024-01-02 15:04:05.000"), then one.
-	if sp < len(s) {
-		sp2 := strings.IndexByte(s[sp+1:], ' ')
-		if sp2 > 0 && sp2 < 25 {
-			two := s[:sp+1+sp2]
-			if t, ok := parseTime(strings.Trim(two, "[]")); ok {
-				return t, len(two), true
-			}
-		}
+	return rest
+}
+
+// coreLevels are level words common enough to trust in any case; other
+// spellings in plain text must be upper case or decorated ("[crit]",
+// "notice:") to count, so ordinary words in a message are not mistaken for
+// levels.
+func coreLevel(w string) bool {
+	switch strings.ToLower(w) {
+	case "trace", "debug", "info", "warn", "warning", "error", "fatal", "critical", "panic":
+		return true
 	}
-	if t, ok := parseTime(strings.Trim(s[:sp], "[]")); ok {
-		return t, sp, true
+	return false
+}
+
+func plainLevel(w string) Level {
+	lw := strings.Trim(w, "[]():|<>,")
+	if len(lw) <= 1 || len(lw) > 16 || isDigits(lw) {
+		return LevelNone
 	}
-	return time.Time{}, 0, false
+	l := ParseLevel(lw)
+	if l == LevelNone {
+		return l
+	}
+	if len(lw) != len(w) || lw == strings.ToUpper(lw) || coreLevel(lw) {
+		return l
+	}
+	return LevelNone
 }
 
 // sniff picks out time, level and message while walking the fields.
 func (e *Entry) sniff(k, v string, esc bool) bool {
-	if e.tk < 0 {
-		if i := indexFold(k, timeKeys); i >= 0 {
-			if t, ok := parseTime(v); ok {
-				e.Time, e.HasTime, e.tk = t, true, i
-				return true
-			}
-		}
-	}
-	if e.lk < 0 {
-		if i := indexFold(k, levelKeys); i >= 0 {
-			if l := ParseLevel(v); l != LevelNone {
-				e.Level, e.lk = l, i
-				return true
-			}
-		}
-	}
-	if e.mk < 0 {
-		if i := indexFold(k, msgKeys); i >= 0 {
+	kind, i := classify(k)
+	switch kind {
+	case keyTime:
+		if e.tk < 0 {
 			if esc {
 				v = unescape(v)
 			}
-			e.Msg, e.mk = v, i
+			if t, ok := parseTime(v); ok {
+				e.Time, e.HasTime, e.tk = t, true, i
+			}
+		}
+	case keyLevel:
+		if e.lk < 0 {
+			if esc {
+				v = unescape(v)
+			}
+			if l := ParseLevel(v); l != LevelNone {
+				e.Level, e.lk = l, i
+			}
+		}
+	case keyMsg:
+		if e.mk < 0 {
+			if esc {
+				v = unescape(v)
+			}
+			// Docker's json-file driver keeps the newline in "log".
+			e.Msg, e.mk = strings.TrimRight(v, "\r\n"), i
 		}
 	}
 	return true
 }
 
-var timeLayouts = []string{
-	time.RFC3339Nano,
-	"2006-01-02T15:04:05.999999999Z0700",
-	"2006-01-02 15:04:05.999999999Z07:00",
-	"2006-01-02 15:04:05.999999999",
-	"2006-01-02T15:04:05.999999999",
-	"2006-01-02 15:04:05,999",
-	"2006/01/02 15:04:05",
-	time.RFC1123Z,
-	time.RFC1123,
-	"02/Jan/2006:15:04:05 -0700",
-	time.StampMilli,
+type timeLayout struct {
+	layout string
+	words  int  // space-separated words in the layout
+	alpha  bool // starts with a letter (month or weekday name)
+	// Shape hints used to skip layouts that cannot match without calling
+	// time.Parse (whose failures allocate).
+	lastZone byte // 'A': last word is a zone name, '+': a numeric offset
+	zone     int8 // 1: the last word has a zone after the time, -1: none
+	noColon  bool // date only
 }
 
+func newLayout(l string) timeLayout {
+	words := strings.Fields(l)
+	last := words[len(words)-1]
+	tl := timeLayout{layout: l, words: len(words), alpha: l[0] >= 'A' && l[0] <= 'Z', noColon: !strings.Contains(l, ":")}
+	switch {
+	case last == "MST":
+		tl.lastZone = 'A'
+	case last == "-0700":
+		tl.lastZone = '+'
+	case strings.Contains(last, "Z07"):
+		tl.zone = 1
+	case strings.Contains(last, "05"):
+		tl.zone = -1
+	}
+	return tl
+}
+
+// fits reports whether s could be in layout l.
+func (l *timeLayout) fits(s string) bool {
+	if !l.alpha {
+		// Numeric layouts start with fixed-width fields: separators must line up.
+		for i := 0; i < len(l.layout) && i < 11; i++ {
+			switch c := l.layout[i]; c {
+			case '-', '/', ':', ' ', 'T':
+				if i >= len(s) || s[i] != c {
+					return false
+				}
+			}
+		}
+	}
+	if l.noColon {
+		return strings.IndexByte(s, ':') < 0
+	}
+	last := s[strings.LastIndexByte(s, ' ')+1:]
+	if last == "" {
+		return false
+	}
+	switch l.lastZone {
+	case 'A':
+		// Zone abbreviations are short and upper case (UTC, CEST, +03).
+		if c := last[0]; len(last) > 5 || !(c >= 'A' && c <= 'Z' || c == '+' || c == '-') {
+			return false
+		}
+	case '+':
+		if last[0] != '+' && last[0] != '-' {
+			return false
+		}
+	}
+	if l.zone != 0 {
+		c := strings.IndexByte(last, ':')
+		if c < 0 {
+			return false
+		}
+		if (strings.IndexAny(last[c:], "Zz+-") >= 0) != (l.zone == 1) {
+			return false
+		}
+	}
+	return true
+}
+
+// timeLayouts are tried longest first, so "2024-05-01 10:00:00" is not read
+// as just a date. Layouts without a zone are read as UTC. Fractional seconds
+// are accepted after the seconds field by every layout.
+var timeLayouts = func() []timeLayout {
+	ls := []string{
+		time.RFC1123Z,
+		time.RFC1123,
+		time.UnixDate,
+		time.RubyDate,
+		time.ANSIC,
+		"2006-01-02 15:04:05.999999999 -0700 MST", // Go's time.Time.String
+		"2006-01-02 15:04:05.999999999 -0700",
+		"2006-01-02T15:04:05.999999999 -0700",
+		time.Stamp, // syslog
+		"2006-01-02 15:04:05.999999999Z07:00",
+		"2006-01-02 15:04:05.999999999Z0700",
+		"2006-01-02 15:04:05.999999999",
+		"2006/01/02 15:04:05.999999999",
+		"02/Jan/2006:15:04:05 -0700", // Apache / nginx access logs
+		time.RFC3339Nano,
+		"2006-01-02T15:04:05.999999999Z0700",
+		"2006-01-02T15:04:05.999999999",
+		"2006-01-02",
+	}
+	out := make([]timeLayout, len(ls))
+	for i, l := range ls {
+		out[i] = newLayout(l)
+	}
+	return out
+}()
+
+// parseTime reads a timestamp field value: an epoch number or one of the
+// known layouts.
 func parseTime(s string) (time.Time, bool) {
 	s = strings.TrimSpace(s)
+	if s == "" || len(s) > 64 {
+		return time.Time{}, false
+	}
+	c := s[0]
+	if c >= '0' && c <= '9' && strings.Trim(s, "0123456789.eE+") == "" {
+		return parseEpoch(s)
+	}
+	words := countWords(s)
+	for i := range timeLayouts {
+		if l := &timeLayouts[i]; l.words == words {
+			if t, ok := tryLayout(s, l); ok {
+				return t, true
+			}
+		}
+	}
+	return time.Time{}, false
+}
+
+func countWords(s string) int {
+	n := 0
+	for i := 0; i < len(s); i++ {
+		if s[i] != ' ' && (i == 0 || s[i-1] == ' ') {
+			n++
+		}
+	}
+	return n
+}
+
+// tryLayout parses s with one layout, after cheap checks that rule out most
+// text without calling time.Parse.
+func tryLayout(s string, l *timeLayout) (time.Time, bool) {
 	if s == "" {
 		return time.Time{}, false
 	}
-	if c := s[0]; c >= '0' && c <= '9' && !strings.ContainsAny(s, "-/: ") {
-		// Unix epoch in s, ms, us or ns.
-		if f, err := strconv.ParseFloat(s, 64); err == nil {
-			switch {
-			case f > 1e17:
-				return time.Unix(0, int64(f)), true
-			case f > 1e14:
-				return time.UnixMicro(int64(f)), true
-			case f > 1e11:
-				return time.UnixMilli(int64(f)), true
-			case f > 1e8:
-				sec := int64(f)
-				return time.Unix(sec, int64((f-float64(sec))*1e9)), true
-			}
-		}
+	c := s[0]
+	if alpha := (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'); alpha != l.alpha {
 		return time.Time{}, false
 	}
-	for _, l := range timeLayouts {
-		if t, err := time.Parse(l, s); err == nil {
-			if t.Year() == 0 {
-				now := time.Now()
-				t = t.AddDate(now.Year(), 0, 0)
-			}
-			return t, true
-		}
+	if !l.alpha && (c < '0' || c > '9') {
+		return time.Time{}, false
 	}
-	return time.Time{}, false
+	if strings.IndexAny(s, "0123456789") < 0 || !l.fits(s) {
+		return time.Time{}, false
+	}
+	t, err := time.Parse(l.layout, s)
+	if err != nil {
+		return time.Time{}, false
+	}
+	if t.Year() == 0 {
+		// Layouts without a year (syslog): assume this year.
+		t = t.AddDate(time.Now().Year(), 0, 0)
+	}
+	return t, true
 }
 
-func sniffTime(words []string) (time.Time, bool) {
-	if len(words) == 0 {
+// parseEpoch reads a Unix time in seconds, milliseconds, microseconds or
+// nanoseconds, told apart by size (anything from 1973 to 2262). Integers keep
+// full nanosecond precision; a fraction is a fraction of the unit.
+func parseEpoch(s string) (time.Time, bool) {
+	ip, frac, _ := strings.Cut(s, ".")
+	if !isDigits(ip) || (frac != "" && !isDigits(frac)) || len(ip) > 19 {
+		// Exponent form (1.7145576e9): float precision is all we can do.
+		f, err := strconv.ParseFloat(s, 64)
+		if err != nil || f <= 1e8 || f >= 1e11 {
+			return time.Time{}, false
+		}
+		sec := int64(f)
+		return time.Unix(sec, int64((f-float64(sec))*1e9)), true
+	}
+	n, err := strconv.ParseInt(ip, 10, 64)
+	if err != nil {
 		return time.Time{}, false
 	}
-	w0 := strings.Trim(words[0], "[]")
-	if t, ok := parseTime(w0); ok {
-		return t, true
+	var unit, digits int64 // nanoseconds per unit, fraction digits that matter
+	switch {
+	case n > 1e17:
+		unit, digits = 1, 0
+	case n > 1e14:
+		unit, digits = 1e3, 3
+	case n > 1e11:
+		unit, digits = 1e6, 6
+	case n > 1e8:
+		unit, digits = 1e9, 9
+	default:
+		return time.Time{}, false
 	}
-	if len(words) > 1 {
-		if t, ok := parseTime(w0 + " " + strings.Trim(words[1], "[]")); ok {
-			return t, true
+	perSec := 1e9 / unit
+	nsec := (n % perSec) * unit
+	if frac != "" && digits > 0 {
+		if int64(len(frac)) > digits {
+			frac = frac[:digits]
+		}
+		f, _ := strconv.ParseInt(frac, 10, 64)
+		for i := int64(len(frac)); i < digits; i++ {
+			f *= 10
+		}
+		nsec += f
+	}
+	return time.Unix(n/perSec, nsec), true
+}
+
+// leadingTime finds a timestamp at the start of a line (optionally in
+// brackets) and returns it with the number of bytes it used.
+func leadingTime(s string) (time.Time, int, bool) {
+	// End offsets of the first few words, within the first 64 bytes.
+	var ends [6]int
+	n := 0
+	for i := 0; i < len(s) && i <= 64 && n < len(ends); i++ {
+		if s[i] != ' ' && (i+1 == len(s) || s[i+1] == ' ') {
+			ends[n] = i + 1
+			n++
 		}
 	}
-	return time.Time{}, false
+	for i := range timeLayouts {
+		l := &timeLayouts[i]
+		if l.words > n {
+			continue
+		}
+		end := ends[l.words-1]
+		cand := strings.TrimSuffix(strings.TrimPrefix(s[:end], "["), "]")
+		if t, ok := tryLayout(cand, l); ok {
+			return t, end, true
+		}
+	}
+	// A bare epoch number ("1714557600.123 msg").
+	if n > 0 {
+		w := strings.Trim(s[:ends[0]], "[]")
+		if w != "" && w[0] >= '0' && w[0] <= '9' && strings.Trim(w, "0123456789.") == "" {
+			if t, ok := parseEpoch(w); ok {
+				return t, ends[0], true
+			}
+		}
+	}
+	return time.Time{}, 0, false
 }

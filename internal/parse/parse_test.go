@@ -90,6 +90,35 @@ func BenchmarkParseJSON(b *testing.B) {
 	}
 }
 
+func BenchmarkParsePlain(b *testing.B) {
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		Parse("2024-05-01 10:00:00.123 [ERROR] something broke in the worker pool", "", now)
+	}
+}
+
+func BenchmarkParsePlainNoTime(b *testing.B) {
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		Parse("just some text without a timestamp or level in it", "", now)
+	}
+}
+
+func BenchmarkParseLogfmt(b *testing.B) {
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		Parse(`ts=2026-12-08T17:01:40.642771Z level=info msg="request completed" method=GET path=/login status=204 latency_ms=129`, "", now)
+	}
+}
+
+func BenchmarkEachFieldNested(b *testing.B) {
+	e := Parse(`{"level":"info","msg":"x","http":{"method":"GET","path":"/a","status":200},"k8s":{"pod":{"name":"api-1","ns":"default"}}}`, "", now)
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		e.EachField(func(string, string) bool { return true })
+	}
+}
+
 func BenchmarkGetField(b *testing.B) {
 	e := Parse(`{"latency_ms":129,"level":"info","method":"GET","msg":"request completed","path":"/login","pod":"worker-7d9f8c6b5-bky","service":"worker","status":204,"trace_id":"964e811e4fe91118","ts":"2026-12-08T17:01:40.642771Z","user_id":440}`, "", now)
 	b.ReportAllocs()
