@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/brand/logo-256.png" width="180" alt="datatui mascot: a friendly purple terminal holding a magnifying glass">
+  <img src="assets/brand/logo-256.png" width="180" alt="datatui mascot: a cartoon CRT monitor in sneakers inspecting logs with a magnifying glass">
 </p>
 
 <p align="center">
