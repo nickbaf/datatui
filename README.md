@@ -14,6 +14,7 @@
   <a href="https://pkg.go.dev/github.com/nickbaf/datatui"><img src="https://pkg.go.dev/badge/github.com/nickbaf/datatui.svg" alt="Go Reference"></a>
   <a href="https://goreportcard.com/report/github.com/nickbaf/datatui"><img src="https://goreportcard.com/badge/github.com/nickbaf/datatui" alt="Go Report Card"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License"></a>
+  <a href="https://buymeacoffee.com/nikobaf"><img src="https://img.shields.io/badge/buy%20me%20a%20coffee-ffdd00?logo=buymeacoffee&logoColor=black" alt="Buy me a coffee"></a>
 </p>
 
 <p align="center">
@@ -307,6 +308,17 @@ datatui is tested much harder than most terminal tools:
 Bug reports and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md)
 for the development setup, `make` targets and how the code is laid out, and
 [docs/screenshots.md](docs/screenshots.md) for regenerating the images above.
+
+## Support
+
+datatui is free and always will be. If it saved you some time digging
+through logs, you can say thanks with a coffee. It keeps the project going.
+
+<p>
+  <a href="https://buymeacoffee.com/nikobaf"><img src="https://img.shields.io/badge/Buy%20me%20a%20coffee-ffdd00?style=for-the-badge&logo=buymeacoffee&logoColor=black" alt="Buy me a coffee"></a>
+</p>
+
+Starring the repo, reporting bugs and telling a friend help just as much.
 
 ## License
 
