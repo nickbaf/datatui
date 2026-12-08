@@ -1,7 +1,6 @@
 package source
 
 import (
-	"bufio"
 	"context"
 	"fmt"
 	"regexp"
@@ -29,6 +28,8 @@ type K8s struct {
 	Container string         // container name filter ("" = all)
 	Since     time.Duration  // how far back to start (0 = 10m)
 	Tail      int64          // lines per container to start with (-1 = all within Since)
+
+	retry time.Duration // pause before re-opening an ended log stream (0 = 2s)
 }
 
 func (k *K8s) Name() string {
@@ -137,6 +138,12 @@ func (k *K8s) Run(ctx context.Context, sink Sink) error {
 		sink.Event(Event{Source: "k8s", Text: err.Error(), Err: true})
 		return err
 	}
+	return k.run(ctx, cs, defNS, sink)
+}
+
+// run does the work of Run against any clientset; defNS is the namespace
+// used when k.Namespace is empty.
+func (k *K8s) run(ctx context.Context, cs kubernetes.Interface, defNS string, sink Sink) error {
 	ns := k.Namespace
 	if ns == "" {
 		ns = defNS
@@ -216,7 +223,19 @@ func (k *K8s) Run(ctx context.Context, sink Sink) error {
 			sink.Event(Event{Source: "k8s", Text: "watch: " + err.Error(), Err: true})
 			return err
 		}
-		for ev := range w.ResultChan() {
+	events:
+		for {
+			var ev watch.Event
+			select {
+			case <-ctx.Done():
+				w.Stop()
+				return ctx.Err()
+			case e, ok := <-w.ResultChan():
+				if !ok {
+					break events
+				}
+				ev = e
+			}
 			p, ok := ev.Object.(*corev1.Pod)
 			if !ok || !k.wantPod(p.Name) {
 				continue
@@ -237,8 +256,14 @@ func (k *K8s) Run(ctx context.Context, sink Sink) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		// Watch expired; relist and continue.
+		// Watch expired; relist and continue. Pause briefly so a watch that
+		// keeps closing straight away cannot spin the API server.
 		since = 30 * time.Second
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
 	}
 }
 
@@ -249,8 +274,15 @@ func firstContainer(p *corev1.Pod) string {
 	return ""
 }
 
-func (k *K8s) stream(ctx context.Context, cs *kubernetes.Clientset, ns, pod, container, label string, since time.Duration, sink Sink) {
+func (k *K8s) stream(ctx context.Context, cs kubernetes.Interface, ns, pod, container, label string, since time.Duration, sink Sink) {
 	secs := int64(since.Seconds())
+	if secs < 1 {
+		secs = 1 // the API rejects sinceSeconds <= 0
+	}
+	retry := k.retry
+	if retry <= 0 {
+		retry = 2 * time.Second
+	}
 	opts := &corev1.PodLogOptions{Container: container, Follow: true, Timestamps: true, SinceSeconds: &secs}
 	if k.Tail >= 0 && k.Tail != 0 {
 		t := k.Tail
@@ -274,20 +306,14 @@ func (k *K8s) stream(ctx context.Context, cs *kubernetes.Clientset, ns, pod, con
 			continue
 		}
 		var last time.Time
-		sc := bufio.NewScanner(rc)
-		sc.Buffer(make([]byte, 64*1024), maxLine)
-		for sc.Scan() {
-			text := sc.Text()
+		readLines(ctx, rc, func(text string) {
 			at := time.Now()
 			// Strip the RFC3339 timestamp kubelet prepends; use it as arrival.
-			if i := strings.IndexByte(text, ' '); i > 20 && i < 40 {
-				if t, err := time.Parse(time.RFC3339Nano, text[:i]); err == nil {
-					at, last = t, t
-					text = text[i+1:]
-				}
+			if t, rest, ok := splitTimestamp(text); ok {
+				at, last, text = t, t, rest
 			}
 			sink.Line(Line{Text: text, Source: label, At: at})
-		}
+		})
 		rc.Close()
 		if ctx.Err() != nil {
 			return
@@ -300,7 +326,7 @@ func (k *K8s) stream(ctx context.Context, cs *kubernetes.Clientset, ns, pod, con
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(2 * time.Second):
+		case <-time.After(retry):
 		}
 		// If the pod is gone, stop.
 		if _, err := cs.CoreV1().Pods(ns).Get(ctx, pod, metav1.GetOptions{}); err != nil {
