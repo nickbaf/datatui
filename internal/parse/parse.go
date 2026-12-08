@@ -339,19 +339,48 @@ func Parse(raw, source string, arrival time.Time) *Entry {
 
 // plain reads a leading timestamp and a level word from text and keeps the
 // rest as the message. For the text in front of a JSON object it only fills
-// in what the object did not have, and drops the stream/tag words container
-// runtimes add ("stdout F").
+// in what the object did not have. The stream/tag words container runtimes
+// add ("stdout F") are dropped in front of an object and, in plain lines,
+// after a leading timestamp (CRI log files).
 func (e *Entry) plain(text string, prefix bool) {
 	msg := text
-	if t, n, ok := leadingTime(msg); ok {
-		if !e.HasTime {
-			e.Time, e.HasTime = t, true
-		}
+	t, n, ok := leadingTime(msg)
+	if ok {
 		msg = strings.TrimLeft(msg[n:], " \t")
 	}
 	if prefix {
-		msg = stripStream(msg)
+		msg = stripStream(msg, false)
+	} else if ok {
+		msg = stripStream(msg, true)
 	}
+	if !ok {
+		// Access logs put the time after the client address.
+		t, ok = accessLogTime(msg)
+	}
+	if ok && !e.HasTime {
+		e.Time, e.HasTime = t, true
+	}
+	if l, kt, n, ok := klogHeader(msg, e.Time.Year()); ok {
+		if !e.HasTime {
+			e.Time, e.HasTime = kt, true
+		}
+		if e.Level == LevelNone {
+			e.Level = l
+		}
+		msg = msg[n:]
+	} else {
+		msg = e.levelWord(msg)
+	}
+	if !prefix {
+		e.Msg = msg
+	} else if e.mk < 0 {
+		e.Msg = strings.TrimRight(msg, " \t")
+	}
+}
+
+// levelWord looks for a level among the first few words of msg, sets it if
+// the entry has none, and returns msg without a leading level word.
+func (e *Entry) levelWord(msg string) string {
 	rest := msg
 	for i := 0; i < 5; i++ {
 		rest = strings.TrimLeft(rest, " \t")
@@ -364,34 +393,138 @@ func (e *Entry) plain(text string, prefix bool) {
 		} else {
 			rest = ""
 		}
-		if l := plainLevel(w); l != LevelNone {
+		if l, cut := plainLevel(w); l != LevelNone {
 			if e.Level == LevelNone {
 				e.Level = l
 			}
 			if i == 0 {
-				msg = strings.TrimLeft(msg[len(w):], " \t:-|")
+				msg = strings.TrimLeft(msg[cut:], " \t:-|")
 			}
 			break
 		}
 	}
-	if !prefix {
-		e.Msg = msg
-	} else if e.mk < 0 {
-		e.Msg = strings.TrimRight(msg, " \t")
-	}
+	return msg
 }
 
-// stripStream drops a leading CRI "stdout F" / "stderr P" pair.
-func stripStream(s string) string {
+// stripStream drops a leading CRI "stdout F" / "stderr P" pair. Unless
+// needTag is set, a bare "stdout"/"stderr" word is dropped too.
+func stripStream(s string, needTag bool) string {
 	w, rest, _ := strings.Cut(s, " ")
 	if w != "stdout" && w != "stderr" {
 		return s
 	}
 	rest = strings.TrimLeft(rest, " ")
 	if tag, after, _ := strings.Cut(rest, " "); tag == "F" || tag == "P" {
-		rest = strings.TrimLeft(after, " ")
+		return strings.TrimLeft(after, " ")
+	}
+	if needTag {
+		return s
 	}
 	return rest
+}
+
+// klogHeader reads a klog/glog header ("I0102 15:04:05.000000 1234
+// main.go:12] msg"), as written by Kubernetes components. It returns the
+// level, the time (in year, which the header leaves out) and the length of
+// the header including the space after "]".
+func klogHeader(s string, year int) (Level, time.Time, int, bool) {
+	// "Lmmdd hh:mm:ss" is fixed width.
+	if len(s) < 16 || s[5] != ' ' || s[8] != ':' || s[11] != ':' {
+		return LevelNone, time.Time{}, 0, false
+	}
+	var l Level
+	switch s[0] {
+	case 'I':
+		l = LevelInfo
+	case 'W':
+		l = LevelWarn
+	case 'E':
+		l = LevelError
+	case 'F':
+		l = LevelFatal
+	default:
+		return LevelNone, time.Time{}, 0, false
+	}
+	num := func(i int) int {
+		a, b := s[i], s[i+1]
+		if a < '0' || a > '9' || b < '0' || b > '9' {
+			return -1
+		}
+		return int(a-'0')*10 + int(b-'0')
+	}
+	mon, day, hh, mm, ss := num(1), num(3), num(6), num(9), num(12)
+	if mon < 1 || mon > 12 || day < 1 || day > 31 || hh < 0 || hh > 23 || mm < 0 || mm > 59 || ss < 0 || ss > 59 {
+		return LevelNone, time.Time{}, 0, false
+	}
+	i, nsec := 14, 0
+	if s[i] == '.' {
+		i++
+		digits := 0
+		for ; i < len(s) && s[i] >= '0' && s[i] <= '9'; i++ {
+			if digits < 9 {
+				nsec = nsec*10 + int(s[i]-'0')
+				digits++
+			}
+		}
+		if digits == 0 {
+			return LevelNone, time.Time{}, 0, false
+		}
+		for ; digits < 9; digits++ {
+			nsec *= 10
+		}
+	}
+	// Spaces, the thread id, a space, then "file:line]".
+	j := i
+	for j < len(s) && s[j] == ' ' {
+		j++
+	}
+	if j == i {
+		return LevelNone, time.Time{}, 0, false
+	}
+	k := j
+	for k < len(s) && s[k] >= '0' && s[k] <= '9' {
+		k++
+	}
+	if k == j || k >= len(s) || s[k] != ' ' {
+		return LevelNone, time.Time{}, 0, false
+	}
+	k++
+	end := strings.IndexByte(s[k:], ']')
+	if end <= 0 || strings.IndexAny(s[k:k+end], " \t") >= 0 {
+		return LevelNone, time.Time{}, 0, false
+	}
+	n := k + end + 1
+	if n < len(s) && s[n] == ' ' {
+		n++
+	}
+	if year <= 1 {
+		year = time.Now().Year()
+	}
+	t := time.Date(year, time.Month(mon), day, hh, mm, ss, nsec, time.UTC)
+	if t.Day() != day {
+		return LevelNone, time.Time{}, 0, false // no such day, e.g. 0231
+	}
+	return l, t, n, true
+}
+
+// accessLogTime finds the "[02/Jan/2006:15:04:05 -0700]" time of an
+// Apache/nginx access log line, which comes after the client address and
+// user fields.
+func accessLogTime(s string) (time.Time, bool) {
+	const n = len("[02/Jan/2006:15:04:05 -0700]")
+	i := strings.IndexByte(s, '[')
+	if i <= 0 || i > 64 || len(s)-i < n {
+		return time.Time{}, false
+	}
+	c := s[i : i+n]
+	if c[3] != '/' || c[7] != '/' || c[12] != ':' || c[21] != ' ' || c[n-1] != ']' || (c[22] != '+' && c[22] != '-') {
+		return time.Time{}, false
+	}
+	t, err := time.Parse("02/Jan/2006:15:04:05 -0700", c[1:n-1])
+	if err != nil {
+		return time.Time{}, false
+	}
+	return t, true
 }
 
 // coreLevels are level words common enough to trust in any case; other
@@ -406,19 +539,59 @@ func coreLevel(w string) bool {
 	return false
 }
 
-func plainLevel(w string) Level {
+// plainLevel reads a level from one word of plain text. It also returns how
+// many bytes at the start of w to drop when the word leads the message.
+// Besides bare and decorated level words it knows Python's
+// "WARNING:logger:msg", Laravel's "env.ERROR:" and Apache's "[core:error]".
+func plainLevel(w string) (Level, int) {
+	// Python basicConfig: "LEVEL:logger:message", all one word.
+	if c := strings.IndexByte(w, ':'); c > 1 && c < len(w)-1 && c <= 16 {
+		if l := upperLevel(w[:c]); l != LevelNone {
+			return l, c + 1
+		}
+	}
 	lw := strings.Trim(w, "[]():|<>,")
-	if len(lw) <= 1 || len(lw) > 16 || isDigits(lw) {
+	if len(lw) <= 1 || len(lw) > 32 || isDigits(lw) {
+		return LevelNone, 0
+	}
+	if l := ParseLevel(lw); l != LevelNone {
+		if len(lw) != len(w) || lw == strings.ToUpper(lw) || coreLevel(lw) {
+			return l, len(w)
+		}
+		return LevelNone, 0
+	}
+	// Apache 2.4 error log: "[module:level]".
+	if c := strings.LastIndexByte(lw, ':'); c >= 0 && w[0] == '[' && w[len(w)-1] == ']' {
+		if l := wordLevel(lw[c+1:]); l != LevelNone {
+			return l, len(w)
+		}
+	}
+	// Laravel/Monolog: "local.ERROR:".
+	if d := strings.LastIndexByte(lw, '.'); d > 0 {
+		if l := upperLevel(lw[d+1:]); l != LevelNone {
+			return l, len(w)
+		}
+	}
+	return LevelNone, 0
+}
+
+// wordLevel is ParseLevel for a whole level word: single letters and
+// numbers do not count.
+func wordLevel(s string) Level {
+	if len(s) <= 1 || isDigits(s) {
 		return LevelNone
 	}
-	l := ParseLevel(lw)
-	if l == LevelNone {
-		return l
+	return ParseLevel(s)
+}
+
+// upperLevel is wordLevel for an upper-case word only.
+func upperLevel(s string) Level {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 'a' && s[i] <= 'z' {
+			return LevelNone
+		}
 	}
-	if len(lw) != len(w) || lw == strings.ToUpper(lw) || coreLevel(lw) {
-		return l
-	}
-	return LevelNone
+	return wordLevel(s)
 }
 
 // sniff picks out time, level and message while walking the fields.
@@ -665,11 +838,15 @@ func parseEpoch(s string) (time.Time, bool) {
 // leadingTime finds a timestamp at the start of a line (optionally in
 // brackets) and returns it with the number of bytes it used.
 func leadingTime(s string) (time.Time, int, bool) {
-	// End offsets of the first few words, within the first 64 bytes.
+	// End offsets of the first few words, within the first 64 bytes. A tab
+	// also ends a word (zap's console encoder separates with tabs).
 	var ends [6]int
 	n := 0
 	for i := 0; i < len(s) && i <= 64 && n < len(ends); i++ {
-		if s[i] != ' ' && (i+1 == len(s) || s[i+1] == ' ') {
+		if s[i] == '\t' {
+			break // a timestamp never spans a tab
+		}
+		if s[i] != ' ' && (i+1 == len(s) || s[i+1] == ' ' || s[i+1] == '\t') {
 			ends[n] = i + 1
 			n++
 		}
