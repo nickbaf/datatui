@@ -6,6 +6,10 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- New slogans: the splash shows one of five at random on each start
+  ("Tail it. Filter it. Fix it.", "Grep less. See more." and friends).
+
 ### Added
 - Scroll long lines sideways: `shift+→`/`shift+←` or `>`/`<` move the message
   column by a third of its width, `0` goes back to the start, and a sideways
@@ -14,7 +18,7 @@ and this project follows [Semantic Versioning](https://semver.org/).
   more to the left / right, and a right-click on a `key=value` after the
   message opens the menu for that field.
 
-## [1.0.0] - YYYY-MM-DD
+## [1.0.0] - 2026-12-08
 
 First public release.
 

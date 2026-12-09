@@ -40,7 +40,7 @@ for r in range(CH):
             chars[r + 1][x + 1] = "░"
 lines = ["".join(c).rstrip() for c in chars]
 width = max(len(l) for l in lines)
-tag = "~ logs you can actually explore! ~"
+tag = "~ Tail it. Filter it. Fix it. ~"
 lines.append(tag.center(width).rstrip())
 print("\n".join(lines))
 print("width", width, "rows", len(lines), file=sys.stderr)

@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <b>Logs you can actually explore.</b><br>
+  <img src="assets/brand/taglines.svg" width="560" alt="Tail it. Filter it. Fix it."><br>
   A fast, mouse-friendly log explorer for the terminal. Point it at Kubernetes, Docker, a file or a pipe.
 </p>
 

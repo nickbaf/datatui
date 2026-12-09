@@ -22,12 +22,17 @@ import (
 // splashFile is a copy of assets/brand/splash.txt (go:embed cannot reach
 // outside the package; a test keeps the two identical). Every line but the
 // last is the logo; the last line is the tagline. The art can be swapped for
-// any other art of any size (lines may be ragged).
+// any other art of any size (lines may be ragged). The file's tagline is
+// replaced by a random one of Taglines on each start.
 //
 //go:embed splash.txt
 var splashFile string
 
-var splashArtLines, splashTagline = splitSplash(splashFile)
+var splashArtLines, _ = splitSplash(splashFile)
+
+// splashTagline is picked once per run, so every start can show a different
+// slogan.
+var splashTagline = pickTagline()
 
 // splitSplash splits the splash file into the logo lines and the tagline.
 func splitSplash(s string) (art []string, tagline string) {

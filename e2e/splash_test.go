@@ -8,11 +8,27 @@ import (
 	"time"
 )
 
-// splashTagline and splashArt are pieces of assets/brand/splash.txt.
-const (
-	splashTagline = "logs you can actually explore!"
-	splashArt     = "▀██████░"
-)
+// splashArt is a piece of assets/brand/splash.txt. The tagline under it is
+// picked at random from these on each start (see internal/ui/taglines.go).
+const splashArt = "▀██████░"
+
+var splashTaglines = []string{
+	"Tail it. Filter it. Fix it.",
+	"Grep less. See more.",
+	"Your logs, finally readable.",
+	"Point, click, find the bug.",
+	"Logs at the speed of thought.",
+}
+
+// hasTagline reports whether any of the taglines is on screen.
+func hasTagline(s string) bool {
+	for _, t := range splashTaglines {
+		if strings.Contains(s, t) {
+			return true
+		}
+	}
+	return false
+}
 
 // The splash shows the logo first, then gives way to the app on its own,
 // while the data loads underneath.
@@ -21,7 +37,7 @@ func TestSplashShowsThenEnds(t *testing.T) {
 	p := writeFile(t, "app.log", jsonLines(200, 10))
 	began := time.Now()
 	tm := start(t, startOpts{splash: true}, p)
-	s := tm.waitText(uiTimeout, splashTagline, splashArt)
+	s := tm.waitScreen("the splash", uiTimeout, func(s string) bool { return hasTagline(s) && strings.Contains(s, splashArt) })
 	if !strings.Contains(s, "e2e-test") {
 		t.Errorf("splash does not show the version:\n%s", s)
 	}
@@ -30,7 +46,7 @@ func TestSplashShowsThenEnds(t *testing.T) {
 	}
 	// Hold 1.5s + dissolve 0.7s; allow a little for slow CI machines.
 	tm.waitScreen("the splash to end", 2600*time.Millisecond+time.Second, func(s string) bool {
-		return !strings.Contains(s, splashTagline) && strings.Contains(s, "request 199 handled")
+		return !hasTagline(s) && strings.Contains(s, "request 199 handled")
 	})
 	if d := time.Since(began); d < 1500*time.Millisecond {
 		t.Errorf("splash ended after %v, before its 1.5s hold", d)
@@ -38,7 +54,7 @@ func TestSplashShowsThenEnds(t *testing.T) {
 	// The tagline is gone before the last cells finish flying; give the
 	// dissolve time to end so the next key reaches the app.
 	time.Sleep(500 * time.Millisecond)
-	if s := tm.screen(); strings.Contains(s, splashArt) || strings.Contains(s, splashTagline) {
+	if s := tm.screen(); strings.Contains(s, splashArt) || hasTagline(s) {
 		t.Errorf("splash still on screen:\n%s", s)
 	}
 	waitCounts(tm, uiTimeout, "200", "200")
@@ -54,11 +70,11 @@ func TestSplashKeySkips(t *testing.T) {
 	t.Parallel()
 	p := writeFile(t, "app.log", jsonLines(50, 10))
 	tm := start(t, startOpts{splash: true}, p)
-	tm.waitText(uiTimeout, splashTagline)
+	tm.waitScreen("the splash", uiTimeout, hasTagline)
 	skipped := time.Now()
 	tm.send("q") // would quit the app
 	tm.waitScreen("the app after skipping", time.Second, func(s string) bool {
-		return !strings.Contains(s, splashTagline) && strings.Contains(s, "request 49 handled")
+		return !hasTagline(s) && strings.Contains(s, "request 49 handled")
 	})
 	if d := time.Since(skipped); d > 900*time.Millisecond {
 		t.Errorf("skip took %v", d)
@@ -81,7 +97,7 @@ func TestNoSplashFlag(t *testing.T) {
 	p := writeFile(t, "app.log", jsonLines(20, 10))
 	tm := start(t, startOpts{splash: true}, p, "--no-splash")
 	s := tm.waitText(uiTimeout, "request 19 handled")
-	if strings.Contains(s, splashTagline) {
+	if hasTagline(s) {
 		t.Errorf("splash shown with --no-splash:\n%s", s)
 	}
 	tm.send("q")

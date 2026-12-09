@@ -43,7 +43,7 @@ LIME = "#a6e22e"
 RED, RED_SH = "#ff4d4d", "#c92a3a"
 SCREEN, SCREEN_LT = "#123a4a", "#1d5d6e"
 GLASS = "#bff3ff"
-TAGLINE = "Logs you can actually explore!"
+TAGLINE = "Tail it. Filter it. Fix it."
 
 
 def fmt(v):
