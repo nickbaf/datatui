@@ -6,6 +6,8 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-09
+
 ### Changed
 - New slogans: the splash shows one of five at random on each start
   ("Tail it. Filter it. Fix it.", "Grep less. See more." and friends).
@@ -90,5 +92,6 @@ First public release.
 - Prebuilt binaries for Linux, macOS and Windows (amd64 and arm64), with
   checksums, and a Homebrew formula.
 
-[Unreleased]: https://github.com/nickbaf/datatui/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/nickbaf/datatui/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/nickbaf/datatui/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/nickbaf/datatui/releases/tag/v1.0.0
