@@ -220,9 +220,10 @@ All terms must match. Nested JSON is flattened: `error.type=Timeout`.
 <p align="center"><img src="assets/screenshots/help.png" width="85%" alt="In-app help overlay"></p>
 
 `/` filter · `p` patterns · `f` follow/pause · `enter` detail pane · `tab` move
-focus · `e`/`E` next/previous error · `z` reset zoom · `C` clear filters · `y`
-copy line · `ctrl+s` save matches to a file · `ctrl+p` command palette (also
-*Save as favorite…*) · `?` help · `q` quit
+focus · `shift+→`/`shift+←` (or `>`/`<`, a sideways swipe, shift+wheel) scroll
+long lines sideways, `0` back to the start · `e`/`E` next/previous error · `z`
+reset zoom · `C` clear filters · `y` copy line · `ctrl+s` save matches to a
+file · `ctrl+p` command palette (also *Save as favorite…*) · `?` help · `q` quit
 
 ## Command line
 

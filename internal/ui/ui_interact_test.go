@@ -226,6 +226,33 @@ func TestPaletteActions(t *testing.T) {
 				t.Fatalf("clipboard %q ok=%v", clip, copied)
 			}
 		}},
+		"scrollright": {setup: func(h *harness) { h.feedSettle("", longLine(0)); h.press("G") }, check: func(t *testing.T, h *harness, _ string, _ bool) {
+			if h.m.hoff != h.m.hscrollStep() {
+				t.Fatalf("offset %d, want %d", h.m.hoff, h.m.hscrollStep())
+			}
+		}},
+		"scrollleft": {setup: func(h *harness) {
+			h.feedSettle("", longLine(0))
+			h.press("G")
+			h.press(">")
+			h.press(">")
+		}, check: func(t *testing.T, h *harness, _ string, _ bool) {
+			if h.m.hoff != h.m.hscrollStep() {
+				t.Fatalf("offset %d, want %d", h.m.hoff, h.m.hscrollStep())
+			}
+		}},
+		"scrollstart": {setup: func(h *harness) {
+			h.feedSettle("", longLine(0))
+			h.press("G")
+			h.press(">")
+			if h.m.hoff == 0 {
+				h.t.Fatal("setup did not scroll")
+			}
+		}, check: func(t *testing.T, h *harness, _ string, _ bool) {
+			if h.m.hoff != 0 || h.m.hscroll != 0 {
+				t.Fatalf("offset %d", h.m.hoff)
+			}
+		}},
 		"cols": {setup: func(h *harness) { h.m.columns, h.m.colsTouched = []string{"path"}, true }, check: func(t *testing.T, h *harness, _ string, _ bool) {
 			if len(h.m.columns) == 0 || h.m.hasColumn("path") && len(h.m.columns) == 1 {
 				t.Fatalf("columns %v", h.m.columns)

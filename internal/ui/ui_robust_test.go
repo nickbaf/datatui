@@ -21,6 +21,7 @@ var boundKeys = []string{
 	"J", "K", "=", "-", "!", "c", "s", "delete", "backspace", "ctrl+a", "ctrl+e", "ctrl+k",
 	"ctrl+w", "ctrl+b", "ctrl+n", "ctrl+j", "alt+left", "alt+right", "alt+b", "alt+f",
 	"alt+backspace", "ctrl+h", "1", "2", "3", "9",
+	"shift+right", "shift+left", ">", "<", "0",
 }
 
 var sizes = [][2]int{{1, 1}, {2, 2}, {10, 3}, {20, 5}, {40, 10}, {300, 120}, {80, 24}, {120, 40}, {61, 17}, {71, 16}}
@@ -92,11 +93,14 @@ func randMouse(r *rand.Rand, w, h int) []tea.Msg {
 	case 0, 1:
 		return []tea.Msg{tea.MouseClickMsg{X: x, Y: y, Button: b, Mod: mod}, tea.MouseReleaseMsg{X: x, Y: y, Button: b}}
 	case 2:
-		wb := tea.MouseWheelUp
-		if r.Intn(2) == 0 {
-			wb = tea.MouseWheelDown
+		// Up and down, sideways (a trackpad swipe), and shift+wheel.
+		wbs := []tea.MouseButton{tea.MouseWheelUp, tea.MouseWheelDown, tea.MouseWheelLeft, tea.MouseWheelRight}
+		wb := wbs[r.Intn(len(wbs))]
+		var wm tea.KeyMod
+		if r.Intn(4) == 0 {
+			wm = tea.ModShift
 		}
-		return []tea.Msg{tea.MouseWheelMsg{X: x, Y: y, Button: wb}}
+		return []tea.Msg{tea.MouseWheelMsg{X: x, Y: y, Button: wb, Mod: wm}}
 	case 3:
 		return []tea.Msg{tea.MouseMotionMsg{X: x, Y: y}}
 	case 4:

@@ -128,6 +128,12 @@ func (m *Model) openCellMenu(ms tea.Mouse) tea.Cmd {
 	if key == "time" || key == "" || !ok {
 		key, val = "msg", e.Msg
 	}
+	if col == "msg" && !m.keyMenu {
+		// A click on one of the fields after the message: that field.
+		if k, v, ok := m.msgFieldAt(ms.X); ok {
+			col, key, val = k, k, v
+		}
+	}
 	var roles []menuItem
 	switch r := synthRole(col); {
 	case r != parse.RoleNone:
@@ -259,6 +265,9 @@ func (m *Model) actions() []action {
 			}
 			return nil
 		}},
+		{"scrollright", "Scroll right (long lines)", ">", func(m *Model) tea.Cmd { m.hscrollBy(m.hscrollStep()); return nil }},
+		{"scrollleft", "Scroll left", "<", func(m *Model) tea.Cmd { m.hscrollBy(-m.hscrollStep()); return nil }},
+		{"scrollstart", "Scroll to line start", "0", func(m *Model) tea.Cmd { m.hscroll, m.hoff = 0, 0; return nil }},
 		{"cols", "Reset columns to automatic", "", func(m *Model) tea.Cmd {
 			m.columns, m.colsTouched, m.colsUser = nil, false, false
 			m.autoColumns()
@@ -349,10 +358,12 @@ var helpText = [][2]string{
 	{"drag histogram", "zoom into a time range · click jumps"},
 	{"drag │ borders", "resize panes"},
 	{"wheel", "scroll whatever is under the mouse"},
+	{"swipe · shift+wheel", "scroll long lines sideways"},
 	{"", ""},
 	{"KEYS", ""},
 	{"/", "filter (tab completes fields & values)"},
 	{"↑↓ j k  pgup pgdn", "move · g/G top/bottom (G follows)"},
+	{"shift+→ ←  > <", "scroll long lines sideways · 0 to start"},
 	{"f", "follow live / pause"},
 	{"enter  ]", "detail pane · [ sidebar · H histogram"},
 	{"tab", "move focus sidebar ⇄ table ⇄ detail"},

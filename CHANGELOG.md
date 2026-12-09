@@ -6,6 +6,14 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- Scroll long lines sideways: `shift+→`/`shift+←` or `>`/`<` move the message
+  column by a third of its width, `0` goes back to the start, and a sideways
+  trackpad swipe or shift+wheel over the table scrolls too. Time, level,
+  source and field columns stay in place. A faint `‹` / `›` shows there is
+  more to the left / right, and a right-click on a `key=value` after the
+  message opens the menu for that field.
+
 ## [1.0.0] - YYYY-MM-DD
 
 First public release.

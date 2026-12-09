@@ -319,49 +319,78 @@ func foldSameLen(text string) string {
 	return b.String()
 }
 
-// highlight renders plain text (already fitted) with search matches marked.
-func highlight(text string, base lipgloss.Style, bg color.Color, words []string, res []*regexp.Regexp) string {
+// span is a byte range [a, b) of a string.
+type span struct{ a, b int }
+
+// matchSpans finds the search matches in text as sorted byte ranges (they
+// may overlap). limit caps the matches per regular expression.
+func matchSpans(text string, words []string, res []*regexp.Regexp, limit int) []span {
 	if len(words) == 0 && len(res) == 0 {
-		return seg(base, text, bg)
+		return nil
 	}
 	lower := foldSameLen(text)
-	type rng struct{ a, b int }
-	var rs []rng
+	if len(lower) != len(text) {
+		return nil
+	}
+	var rs []span
 	for _, w := range words {
+		if w == "" {
+			continue
+		}
 		for i := 0; i < len(lower); {
 			j := strings.Index(lower[i:], w)
 			if j < 0 {
 				break
 			}
-			rs = append(rs, rng{i + j, i + j + len(w)})
+			rs = append(rs, span{i + j, i + j + len(w)})
 			i += j + len(w)
 		}
 	}
 	for _, re := range res {
-		for _, loc := range re.FindAllStringIndex(text, 20) {
+		for _, loc := range re.FindAllStringIndex(text, limit) {
 			if loc[1] > loc[0] {
-				rs = append(rs, rng{loc[0], loc[1]})
+				rs = append(rs, span{loc[0], loc[1]})
 			}
 		}
-	}
-	if len(rs) == 0 || len(lower) != len(text) {
-		return seg(base, text, bg)
 	}
 	sort.Slice(rs, func(i, j int) bool { return rs[i].a < rs[j].a })
+	return rs
+}
+
+// highlight renders plain text (already fitted) with search matches marked.
+func highlight(text string, base lipgloss.Style, bg color.Color, words []string, res []*regexp.Regexp) string {
+	if len(words) == 0 && len(res) == 0 {
+		return seg(base, text, bg)
+	}
+	return styleSpans(text, 0, len(text), len(text), matchSpans(text, words, res, 20), base, base, bg)
+}
+
+// styleSpans renders text[from:to] with the matches rs marked. Bytes before
+// split use base, the rest use rest.
+func styleSpans(text string, from, to, split int, rs []span, base, rest lipgloss.Style, bg color.Color) string {
 	var b strings.Builder
-	pos := 0
-	for _, r := range rs {
-		if r.a < pos {
-			if r.b <= pos {
-				continue
-			}
-			r.a = pos
+	emit := func(a, c int) {
+		if a >= c {
+			return
 		}
-		b.WriteString(seg(base, text[pos:r.a], bg))
+		if a < split {
+			b.WriteString(seg(base, text[a:min(c, split)], bg))
+		}
+		if c > split {
+			b.WriteString(seg(rest, text[max(a, split):c], bg))
+		}
+	}
+	pos := from
+	for _, r := range rs {
+		if r.b <= pos || r.a >= to {
+			continue
+		}
+		r.a, r.b = max(r.a, pos), min(r.b, to)
+		emit(pos, r.a)
 		b.WriteString(sMatch.Render(text[r.a:r.b]))
 		pos = r.b
 	}
-	b.WriteString(seg(base, text[pos:], bg))
+	emit(pos, to)
 	return b.String()
 }
 
@@ -1205,10 +1234,20 @@ func (m *Model) renderTable(l layout) []string {
 	out := make([]string, l.mainH)
 	w := l.tableW
 	cols := m.tableCols(w)
+	rows := l.mainH - 1
+	vw := m.msgViewWidth(cols, rows)
+	lines, off := m.msgLines(cols, rows, m.hscroll, false)
+	m.hoff = off
 	// Header.
 	var hb strings.Builder
 	hb.WriteString(" ")
 	for _, c := range cols {
+		if c.key == "msg" && off > 0 && c.w > len(c.title)+8 {
+			// Say how far the column is scrolled, and how to get back.
+			hint := fmt.Sprintf("  ‹ scrolled %d · 0 resets", off)
+			hb.WriteString(seg(sHeader, c.title, nil) + seg(sFaint, fitPlain(hint, c.w-len(c.title)), nil) + " ")
+			continue
+		}
 		hb.WriteString(seg(sHeader, fitPlain(c.title, c.w), nil) + " ")
 		if c.key != "time" && c.key != "level" && c.key != "msg" && c.key != "source" {
 			m.addZone(zone{x: l.tableX + 1 + c.x, y: l.mainY, w: c.w, h: 1, kind: zTableHeader, key: c.key})
@@ -1216,16 +1255,11 @@ func (m *Model) renderTable(l layout) []string {
 	}
 	out[0] = padStyled(hb.String(), w, nil)
 
-	rows := l.mainH - 1
 	v := m.st.Snapshot()
 	words, res := m.query.Highlights()
 	srcIdx := map[string]int{}
 	for i, s := range m.storeStats.Sources {
 		srcIdx[s.Name] = i
-	}
-	shown := map[string]bool{}
-	for _, c := range m.columns {
-		shown[c] = true
 	}
 	if len(m.matches) == 0 {
 		msg := "no logs yet — waiting for input…"
@@ -1285,28 +1319,12 @@ func (m *Model) renderTable(l layout) []string {
 			case "source":
 				cell = seg(st().Foreground(sourceColor(srcIdx[e.Source])), fitPlain(m.shortSrc(e.Source), c.w), bg)
 			case "msg":
-				text := sanitize(clipBytes(e.Msg, c.w*8+256))
-				var rest strings.Builder
-				e.EachField(func(k, v string) bool {
-					if !shown[k] {
-						rest.WriteString(" ")
-						rest.WriteString(k)
-						rest.WriteString("=")
-						rest.WriteString(v)
-					}
-					return rest.Len() < 400
-				})
 				base := sText
 				if e.Level >= parse.LevelError {
 					base = st().Foreground(lipgloss.Color("#f2c4cc"))
 				}
-				tw := ansi.StringWidth(text)
-				if tw >= c.w || rest.Len() == 0 {
-					cell = highlight(fitPlain(text, c.w), base, bg, words, res)
-				} else {
-					restTxt := fitPlain(rest.String(), c.w-tw)
-					cell = highlight(text, base, bg, words, res) + highlight(restTxt, sFaint, bg, words, res)
-				}
+				ml := lines[r]
+				cell = renderMsgWindow(ml, off, vw, base, bg, msgSpans(ml, words, res))
 			default:
 				val, _ := e.Get(c.key)
 				cell = highlight(fitPlain(val, c.w), st().Foreground(lipgloss.Color("#a9b1d6")), bg, words, res)

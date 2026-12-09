@@ -109,6 +109,9 @@ type Model struct {
 	columns     []string
 	colsTouched bool
 	hoverRow    int
+	hscroll     int  // cells the message column is scrolled right (as asked)
+	hoff        int  // ... and as last drawn, after clamping
+	keyMenu     bool // a menu is being opened from the keyboard, not a click
 	lastClick   time.Time
 	lastClickY  int
 	lastClickID string // what the last click hit (see registerClick)

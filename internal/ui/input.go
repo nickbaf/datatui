@@ -184,6 +184,21 @@ func (m *Model) onKey(k tea.KeyPressMsg) tea.Cmd {
 		return nil
 	}
 
+	// Sideways scrolling of the message column, whichever pane has focus.
+	if m.mode == modeLogs {
+		switch key {
+		case "shift+right", ">":
+			m.hscrollBy(m.hscrollStep())
+			return nil
+		case "shift+left", "<":
+			m.hscrollBy(-m.hscrollStep())
+			return nil
+		case "0":
+			m.hscroll, m.hoff = 0, 0
+			return nil
+		}
+	}
+
 	switch m.focus {
 	case focusSidebar:
 		return m.sidebarKey(k)
@@ -455,6 +470,8 @@ func (m *Model) sideActivate(it sideItem, neg bool) tea.Cmd {
 // a right click on it would (keyboard access to the menus).
 func (m *Model) menuAtZone(i int, kinds ...zoneKind) tea.Cmd {
 	m.View() // zones are recorded while rendering
+	m.keyMenu = true
+	defer func() { m.keyMenu = false }()
 	for _, k := range kinds {
 		for j := range m.zones {
 			if z := m.zones[j]; z.kind == k && z.i == i {
@@ -641,6 +658,23 @@ func (m *Model) acceptSuggest() {
 func (m *Model) onWheel(ms tea.Mouse) tea.Cmd {
 	if m.prompt != nil {
 		return nil
+	}
+	horiz := ms.Button == tea.MouseWheelLeft || ms.Button == tea.MouseWheelRight
+	if m.mode == modeLogs && (horiz || ms.Mod&tea.ModShift != 0) {
+		// Sideways (a trackpad swipe, or shift and the wheel) over the table
+		// scrolls the message column.
+		l := m.layout()
+		if ms.X >= l.tableX && ms.X < l.tableX+l.tableW && ms.Y >= l.mainY && ms.Y < l.mainY+l.mainH {
+			d := wheelHStep
+			if ms.Button == tea.MouseWheelLeft || ms.Button == tea.MouseWheelUp {
+				d = -d
+			}
+			m.hscrollBy(d)
+			return nil
+		}
+	}
+	if horiz {
+		return nil // nothing else scrolls sideways
 	}
 	if m.mode == modeLauncher && m.launcher != nil {
 		m.launcherWheel(ms.Button == tea.MouseWheelDown)
